@@ -222,10 +222,13 @@ export class SqlBuilder {
       if (snapshot && ms.some((m) => m.type === 'distinct'))
         throw new AppError(400, 'MEASURE_COMBINATION', `Measure hitung unik tidak dapat ditampilkan bersama measure snapshot dari sumber ${s.label} dalam satu tabel. Tampilkan salah satunya saja, atau buat laporan terpisah.`)
       if (snapshot) {
+        // One stock value per entity AT EVERY GROUPING LEVEL: the entity keys join each grouping set, so a subtotal
+        // over dimensions that are not part of the entity (jobcode, day, …) still takes each entity's stock once,
+        // instead of summing the per-leaf values (area counted once per jobcode × day). Flows stay plain sums.
         const eList = entity.map((_, i) => `e${i}`)
         const inner = [
           ...dimList,
-          ...eList,
+          `${grouping} AS g`,
           ...sortAgg,
           ...winParams.flatMap((w) => [
             ...ms.map((m) => {
@@ -236,9 +239,10 @@ export class SqlBuilder {
             `${D.agg('COUNT', null, win(w))} AS ${quoteIdent(ncol(s.alias, w.id))}`,
           ]),
         ]
-        ctes.push(`${s.alias}_e AS (SELECT ${inner.join(', ')} FROM ${s.alias}_r GROUP BY ${[...dimList, ...eList].join(', ')})`)
-        const outer = [...dimOut, `${grouping} AS g`, ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `SUM(${quoteIdent(mcol(m.id, w.id))}) AS ${quoteIdent(mcol(m.id, w.id))}`), `SUM(${quoteIdent(ncol(s.alias, w.id))}) AS ${quoteIdent(ncol(s.alias, w.id))}`])]
-        ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${s.alias}_e GROUP BY ${sets})`)
+        const eSets = `GROUPING SETS (${r.groupingSets.map((g) => `(${[...g.map(dimCol), ...eList].join(', ')})`).join(', ')})`
+        ctes.push(`${s.alias}_e AS (SELECT ${inner.join(', ')} FROM ${s.alias}_r GROUP BY ${eSets})`)
+        const outer = [...dimOut, 'g', ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `SUM(${quoteIdent(mcol(m.id, w.id))}) AS ${quoteIdent(mcol(m.id, w.id))}`), `SUM(${quoteIdent(ncol(s.alias, w.id))}) AS ${quoteIdent(ncol(s.alias, w.id))}`])]
+        ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${s.alias}_e GROUP BY ${['g', ...dimList].join(', ')})`)
       } else {
         const outer = [...dimOut, `${grouping} AS g`, ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `${D.agg(m.type === 'distinct' ? 'COUNT_DISTINCT' : 'SUM', quoteIdent(`c_${m.id}`), win(w))} AS ${quoteIdent(mcol(m.id, w.id))}`), `${D.agg('COUNT', null, win(w))} AS ${quoteIdent(ncol(s.alias, w.id))}`])]
         ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${s.alias}_r GROUP BY ${sets})`)
