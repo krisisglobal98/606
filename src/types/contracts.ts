@@ -240,6 +240,8 @@ export const GridRequestSchema = z.object({
   withTotal: z.boolean(),
   /** Also return source row counts per base measure ("#count:<id>"), for Count / Average. */
   withCounts: z.boolean().optional(),
+  /** false = the same period last year is not read (no Growth YoY / KPI delta shown). Default true. */
+  withPrev: z.boolean().optional(),
   /** Report-date windows: hi = H.I (the report date), sdhi = S.D.H.I (month to the report date), ytd = year to it. */
   windows: z.array(z.enum(['hi', 'sdhi', 'ytd', 'mon'])).optional(),
   /** Matrix: a dimension whose values become columns (e.g. hari), with the row total at the right. */

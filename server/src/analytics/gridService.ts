@@ -31,6 +31,8 @@ export const GridRequestSchema = z.object({
   path: z.array(z.string().nullable()).max(30).nullable(),
   withTotal: z.boolean(),
   withCounts: z.boolean().optional(),
+  /** The same period last year (prev, for Growth YoY and KPI deltas); false = not read at all. Default true. */
+  withPrev: z.boolean().optional(),
   /**
    * Report-date windows to return besides the period (cur) and last year (prev), all from the same statement:
    * hi = the report date (H.I), sdhi = first of its month up to it (S.D.H.I), ytd = first of its year up to it,
@@ -147,7 +149,8 @@ export class GridService {
       dims: colDim ? [...dims, colDim] : dims,
       groupingSets,
       measures: base,
-      windows: [cur, prev, ...extraWindows],
+      // Last year is read only when asked for (Growth YoY, KPI deltas): a one-year report then reads one year, not two.
+      windows: [cur, ...(req.withPrev === false ? [] : [prev]), ...extraWindows],
       filters,
       scope,
       // A matrix has a statement row per row × column (plus the row totals).
@@ -162,14 +165,14 @@ export class GridService {
       const w = Object.fromEntries(extra.map((x) => [x, {} as Values])) as Partial<Record<ReportWindow, Values>>
       for (const id of base) {
         c[id] = num(r[built.col(id, 'cur')])
-        p[id] = num(r[built.col(id, 'prev')])
+        p[id] = req.withPrev === false ? null : num(r[built.col(id, 'prev')])
         for (const x of extra) w[x]![id] = num(r[built.col(id, x)])
         if (req.withCounts) {
           // Source rows behind this measure (its own table), for Count / Average.
           const src = (b.measure(id) as { source?: string }).source
           if (src) {
             c[`#count:${id}`] = num(r[built.countCol(src, 'cur')])
-            p[`#count:${id}`] = num(r[built.countCol(src, 'prev')])
+            p[`#count:${id}`] = req.withPrev === false ? null : num(r[built.countCol(src, 'prev')])
           }
         }
       }

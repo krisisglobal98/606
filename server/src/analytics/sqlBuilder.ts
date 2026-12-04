@@ -115,7 +115,8 @@ export class SqlBuilder {
     return s
   }
 
-  private column(s: SemanticSource, name: string) {
+  /** A source column of the model, checked against the table metadata. */
+  column(s: SemanticSource, name: string) {
     const c = this.tables.get(s.table)?.columns.find((x) => x.name === name)
     if (!c) throw new AppError(409, 'MODEL_OUT_OF_DATE', `Kolom ${s.table}.${name} tidak lagi ada di sumber. Perbarui pemetaan dataset.`)
     return c

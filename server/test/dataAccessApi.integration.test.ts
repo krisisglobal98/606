@@ -285,6 +285,27 @@ describe('data access through the API on PostgreSQL (TEMP tables, rolled back)',
     assert.equal(many.status, 200, 'few values are fine')
   })
 
+  test('filter values of the filter period only (scope still applies); a grid without last year', async () => {
+    const v = async (t: string, qs: string) => call('GET', `/api/dw/datasets/ds-ok/values?field=bisnis_unit${qs}`, t)
+    // frg rows: SAM-1 01-05/01-06, SAM-2 01-07/01-12, CLP-1 01-08/01-13.
+    assert.deepEqual((await v('frg', '&from=2026-01-05&to=2026-01-07')).body.values, ['SAM-1', 'SAM-2'])
+    assert.deepEqual((await v('frg', '&from=2026-01-13&to=2026-01-13')).body.values, ['CLP-1'])
+    assert.deepEqual((await v('sam1', '&from=2026-01-01&to=2026-01-31')).body.values, ['SAM-1'], 'never wider than the scope')
+    assert.deepEqual((await v('frg', '')).body.values, ['CLP-1', 'SAM-1', 'SAM-2'], 'no period = every date, as before')
+    assert.equal((await v('frg', '&from=2026-01-05')).status, 400, 'from without to')
+    assert.equal((await v('frg', '&from=2026-01-09&to=2026-01-05')).status, 400, 'from after to')
+    assert.equal((await v('frg', '&from=2026-02-30&to=2026-03-01')).status, 400, 'an impossible date')
+    // Concurrent identical requests: the same answer (they share one source query).
+    const same = await Promise.all([1, 2, 3].map(() => v('frg', '&from=2026-01-06&to=2026-01-12')))
+    assert.deepEqual(same.map((x) => x.body.values), [0, 1, 2].map(() => ['CLP-1', 'SAM-1', 'SAM-2']), '01-06..01-12: SAM-1, SAM-2 and CLP-1 (01-08)')
+    // withPrev false: the period is the same, last year is not read.
+    const g = async (withPrev?: boolean) => (await call('POST', '/api/dw/analytics/grid', 'frg', { query: Q('ds-ok'), depth: 0, path: null, withTotal: true, ...(withPrev === undefined ? {} : { withPrev }) })).body
+    const [a, b] = [await g(), await g(false)]
+    assert.equal(b.total.cur.produksi, a.total.cur.produksi)
+    assert.deepEqual(b.rows.map((x: { cur: unknown }) => x.cur), a.rows.map((x: { cur: unknown }) => x.cur))
+    assert.equal(b.total.prev.produksi, null)
+  })
+
   test('distinct values and search: only values inside the scope; cache never crosses scopes', async () => {
     const v = async (t: string, q = '') => (await call('GET', `/api/dw/datasets/ds-ok/values?field=bisnis_unit${q ? `&q=${q}` : ''}`, t)).body.values
     assert.deepEqual(await v('frg'), ['CLP-1', 'SAM-1', 'SAM-2'])

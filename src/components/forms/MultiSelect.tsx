@@ -18,10 +18,12 @@ interface Props {
   /** Shown under the list, e.g. that only the first values are listed. */
   note?: string | null
   className?: string
+  /** Called when the list opens (e.g. to load its values only then). */
+  onOpen?: () => void
 }
 
 /** A dropdown checklist with search and a scrolling list: nothing checked means every value. */
-export function MultiSelect({ label, options, selected, onToggle, onClear, allLabel, error, onRetry, note, className }: Props) {
+export function MultiSelect({ label, options, selected, onToggle, onClear, allLabel, error, onRetry, note, className, onOpen }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -69,7 +71,7 @@ export function MultiSelect({ label, options, selected, onToggle, onClear, allLa
         aria-expanded={open}
         aria-controls={open ? `${id}-pop` : undefined}
         aria-labelledby={`${id}-label ${id}-value`}
-        onClick={() => (open ? setOpen(false) : (setUp(opensUp(trigger.current)), setQ(''), setOpen(true)))}
+        onClick={() => (open ? setOpen(false) : (setUp(opensUp(trigger.current)), setQ(''), setOpen(true), onOpen?.()))}
       >
         <span id={`${id}-value`} className={selected.length ? s.value : s.placeholder}>{summary}</span>
         <ChevronDown size={15} aria-hidden className={s.chev} />

@@ -211,8 +211,10 @@ function Workspace({ catalog, onReload }: { catalog: NonNullable<Awaited<ReturnT
   const windows = windowsOf(Object.fromEntries(measures.map((m) => [m, measureSettings[m]])), measures.some((m) => engine?.defs.get(m)?.needsMonth))
   const columnDim = useAnalysisStore((st) => st.table.columnDim ?? null)
   const hier = useHierarchy(gridQuery, withCounts, windows, columnDim && !dimIds.includes(columnDim) ? columnDim : null)
-  const key = JSON.stringify(query)
-  const fetcher = useCallback((signal: AbortSignal) => (query ? analyticsService.query(query, signal) : Promise.resolve(null)), [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The summary query (chart by month, hierarchy rows) only feeds Hasil Analisis: it runs once that card is opened.
+  // KPI tiles and Tabel Hasil read the grid, so a closed chart costs no second scan of the same data.
+  const key = chartSeen ? JSON.stringify(query) : 'off'
+  const fetcher = useCallback((signal: AbortSignal) => (query && chartSeen ? analyticsService.query(query, signal) : Promise.resolve(null)), [key]) // eslint-disable-line react-hooks/exhaustive-deps
   const res = useResource(fetcher, key, 220)
 
   // A result of another dataset is never shown while the new one loads (no mixing sample and real data).
@@ -340,7 +342,7 @@ function Workspace({ catalog, onReload }: { catalog: NonNullable<Awaited<ReturnT
     <div className={[s.ws, sideNarrow && s.sideNarrow, focus && s.focusWs].filter(Boolean).join(' ')} style={wsStyle}>
       <aside className={`${s.left} ${s.sticky}`} aria-label={tr('Pengaturan data')} hidden={focus}>
         <div id="panel-settings" className={s.enter} hidden={collapsed.settings}>
-          <DataSettingsPanel datasets={catalog.datasets} dataset={dataset} sourceRows={result?.summary.sourceRowCount ?? null} />
+          <DataSettingsPanel datasets={catalog.datasets} dataset={dataset} sourceRows={hier.sourceRows ?? result?.summary.sourceRowCount ?? null} />
         </div>
         <div className={`${s.tabs} ${s.tabsLeft}`}>
           {leftTabs.map((p) => (
@@ -409,7 +411,7 @@ function Workspace({ catalog, onReload }: { catalog: NonNullable<Awaited<ReturnT
             {profile}
             {/* Data Profil and Tabel Hasil take turns: opening the profile collapses the table, collapsing it brings the table back. */}
             <div id="panel-table" className={s.tableSlot} hidden={!focus && profileOpen}>
-              {engine && <PivotGrid hier={hier} engine={engine} dims={dimensions} columnChoices={allFields.filter((f) => f.kind === 'dimension')} periodLabel={result?.summary.periodLabel ? `${result.summary.periodLabel}${hier.reportDate ? tr(' · tanggal laporan {0}', formatDate(hier.reportDate)) : ''}` : null} titleInfo={tableInfo} focus={focus} onToggleFocus={() => (focus ? setFocus(false) : enterFocus())} onChangeFilter={() => setFilterOpen(true)} />}
+              {engine && <PivotGrid hier={hier} engine={engine} dims={dimensions} columnChoices={allFields.filter((f) => f.kind === 'dimension')} periodLabel={`${formatDate(filter.dateFrom)} – ${formatDate(filter.dateTo)}${hier.reportDate ? tr(' · tanggal laporan {0}', formatDate(hier.reportDate)) : ''}`} titleInfo={tableInfo} focus={focus} onToggleFocus={() => (focus ? setFocus(false) : enterFocus())} onChangeFilter={() => setFilterOpen(true)} />}
             </div>
           </>
         )}

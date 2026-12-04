@@ -297,12 +297,19 @@ export class DatasetService {
     this.cache.clear()
   }
 
+  /** Loads running now, by key: concurrent requests for the same key share one source query. */
+  private readonly loading = new Map<string, Promise<unknown>>()
+
   async cached<T>(key: string, ttl: number, load: () => Promise<T>): Promise<T> {
     const hit = this.cache.get(key)
     if (hit && Date.now() - hit.at < ttl) return hit.value as T
-    const value = await load()
-    this.cache.set(key, { at: Date.now(), value })
-    return value
+    const running = this.loading.get(key)
+    if (running) return running as Promise<T>
+    const p = load()
+      .then((value) => (this.cache.set(key, { at: Date.now(), value }), value))
+      .finally(() => this.loading.delete(key))
+    this.loading.set(key, p)
+    return p
   }
 
   private readonly refreshing = new Map<string, Promise<unknown>>()

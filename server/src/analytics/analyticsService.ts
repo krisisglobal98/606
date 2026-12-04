@@ -120,15 +120,19 @@ export class AnalyticsService {
     return { d, scope, b: new SqlBuilder(d.semantic, d.schema, tables, dialectOf(this.datasets.connection(d.connectionId).dbType)) }
   }
 
-  /** Distinct values of one dimension (for scope and filter pickers), bounded and cached. */
-  async values(datasetId: string, field: string, q: string | null, signal: AbortSignal | undefined, user: User) {
+  /**
+   * Distinct values of one dimension (for scope and filter pickers), bounded and cached (30 minutes; concurrent
+   * identical requests share one query). period: only values in the filter's date range — on a large fact table the
+   * difference between reading one month (date index) and the whole history; absent = every date, as before.
+   */
+  async values(datasetId: string, field: string, q: string | null, signal: AbortSignal | undefined, user: User, period?: { from: string; to: string } | null) {
     const { d, b, scope } = await this.context(datasetId, signal, user, (d) => {
       if (isTimeDim(field) || !d.semantic.dimensions.some((x) => x.id === field)) throw badRequest('UNKNOWN_DIMENSION', `Dimensi "${field}" tidak ada di dataset ini.`)
     })
     const max = this.config.limits.distinctValuesMax
     // The scope fingerprint is part of the key: values of one scope are never served to another.
-    const key = `vals|${d.id}|${d.updatedAt}|${field}|${q ?? ''}|${scope.fingerprint}`
-    return this.datasets.cached(key, 5 * 60_000, async () => {
+    const key = `vals|${d.id}|${d.updatedAt}|${field}|${q ?? ''}|${period ? `${period.from}..${period.to}` : ''}|${scope.fingerprint}`
+    return this.datasets.cached(key, 30 * 60_000, async () => {
       const parts: string[] = []
       const p = b.dialect.params()
       for (const s of d.semantic.sources) {
@@ -136,6 +140,10 @@ export class AnalyticsService {
         if (!e) continue
         let where = `${e} IS NOT NULL`
         if (q) where += ` AND ${e} ILIKE ${p.add(`%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`)}`
+        if (period) {
+          const dc = quoteIdent(b.column(s, s.dateColumn).name)
+          where += ` AND ${dc} >= ${p.add(period.from, 'date')} AND ${dc} < ${p.add(period.to, 'date')} + 1`
+        }
         const sc = b.scopeCondition(scope, s, p)
         if (sc) where += ` AND (${sc})`
         parts.push(`SELECT DISTINCT ${e} AS v FROM ${quoteIdent(d.schema)}.${quoteIdent(s.table)} WHERE ${where}`)

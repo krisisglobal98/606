@@ -35,8 +35,9 @@ export const dataWarehouseService = {
     requestJson<{ status: DatasetOrgStatus; validation: DatasetOrgValidation }>(`/dw/datasets/${e(id)}/org-validation`, { method: 'POST', body: {}, loadingLabel: tr('Memvalidasi akses data…') }),
   /** Deletes the dataset definition from DOD; source tables are untouched. */
   deleteDataset: (id: string) => requestJson<void>(`/dw/datasets/${e(id)}`, { method: 'DELETE' }),
-  getFieldValues: (datasetId: string, field: string, q?: string, signal?: AbortSignal) =>
-    requestJson<{ values: string[]; truncated: boolean }>(`/dw/datasets/${e(datasetId)}/values`, { query: { field, ...(q ? { q } : {}) }, signal }),
+  /** period: only values present in the filter period (much lighter on large tables than every date). */
+  getFieldValues: (datasetId: string, field: string, q?: string, signal?: AbortSignal, period?: { from: string; to: string }) =>
+    requestJson<{ values: string[]; truncated: boolean }>(`/dw/datasets/${e(datasetId)}/values`, { query: { field, ...(q ? { q } : {}), ...(period ? { from: period.from, to: period.to } : {}) }, signal }),
 
   /* Master Kategori → Sub-kategori */
   getCategories: (signal?: AbortSignal) => requestJson<DwCategory[]>('/categories', { signal }),

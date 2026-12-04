@@ -30,10 +30,11 @@ const message = (e: unknown) => (e instanceof ApiError ? e.message : tr('Data ta
  * Expansion is kept while the dimensions stay the same (filters/measures change → reload the open branches),
  * and resets when the hierarchy itself changes.
  */
-export function useHierarchy(query: AnalyticsQuery | null, withCounts = false, windows: ReportWindow[] = [], columnDim: string | null = null) {
-  // Report-date windows (H.I / S.D.H.I / YTD) are asked only when a column shows them; columnDim = matrix.
-  const win = { ...(windows.length ? { windows } : {}), ...(columnDim ? { columnDim } : {}) }
-  const qkey = JSON.stringify([query, withCounts, windows, columnDim])
+export function useHierarchy(query: AnalyticsQuery | null, withCounts = false, windows: ReportWindow[] = [], columnDim: string | null = null, withPrev = true) {
+  // Report-date windows (H.I / S.D.H.I / YTD) are asked only when a column shows them; columnDim = matrix;
+  // withPrev false = last year is not read (nothing on screen compares with it).
+  const win = { ...(windows.length ? { windows } : {}), ...(columnDim ? { columnDim } : {}), ...(withPrev ? {} : { withPrev: false }) }
+  const qkey = JSON.stringify([query, withCounts, windows, columnDim, withPrev])
   const dimsKey = JSON.stringify(query ? [query.datasetId, query.dimensions] : null)
   const [tops, setTops] = useState<Record<string, { status: 'ok' | 'error'; res?: GridResponse; error?: string }>>({})
   const [branches, setBranches] = useState<Record<string, Branch>>({})

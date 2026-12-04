@@ -1381,4 +1381,6 @@ export const en: Record<string, string> = {
   "Kunci urut": "Sort key",
   "Kunci urut {0}": "Sort key of {0}",
   "— urut menurut nilai —": "— by value —",
+  // Filter values loaded on open, 2026-12-04
+  "Memuat nilai…": "Loading values…",
 }

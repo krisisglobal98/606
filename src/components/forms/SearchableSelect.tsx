@@ -15,13 +15,15 @@ interface Props {
   className?: string
   /** The selection differs from the default (highlighted trigger). */
   active?: boolean
+  /** Called when the list opens (e.g. to load its values only then). */
+  onOpen?: () => void
 }
 
 /**
  * A select whose list can be searched: type to narrow it, arrows and Enter to choose, Escape to close. The list has a
  * fixed height and scrolls, so long lists never run down the page.
  */
-export function SearchableSelect({ label, value, options, onChange, placeholder, searchPlaceholder, disabled, className, active: on }: Props) {
+export function SearchableSelect({ label, value, options, onChange, placeholder, searchPlaceholder, disabled, className, active: on, onOpen }: Props) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -58,6 +60,7 @@ export function SearchableSelect({ label, value, options, onChange, placeholder,
     setQ('')
     setActive(Math.max(0, options.findIndex((o) => o.value === value)))
     setOpen(true)
+    onOpen?.()
   }
   const pick = (v: string) => {
     onChange(v)

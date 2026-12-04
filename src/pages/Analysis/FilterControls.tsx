@@ -32,6 +32,8 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
   const reportId = useId()
   const [draft, setDraft] = useState({ from: filter.dateFrom, to: filter.dateTo })
   const invalid = !draft.from || !draft.to || draft.from > draft.to
+  // Dropdown values are those of the period chosen here (a valid one), so they match what the report will show.
+  const period = filter.dateFrom && filter.dateTo && filter.dateFrom <= filter.dateTo ? { from: filter.dateFrom, to: filter.dateTo } : null
   const labelOf = (k: string) => dataset.fields.find((f) => f.id === k)?.label ?? k
 
   const setDate = (k: 'from' | 'to', v: string) => {
@@ -44,12 +46,12 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
   const count = activeScope.length + active.length
 
   const lists = scopeFields.map((f) => (
-    <ScopeSelect key={f} dataset={dataset} field={f} label={labelOf(f)} value={scope[f] ?? []} onToggle={(v) => onToggleScope?.(f, v)} onClear={() => onClearScope(f)} />
+    <ScopeSelect key={f} dataset={dataset} field={f} label={labelOf(f)} value={scope[f] ?? []} onToggle={(v) => onToggleScope?.(f, v)} onClear={() => onClearScope(f)} period={period} />
   ))
   // A field offered both ways is shown once, as the list (it also covers one value); a single value already set on it
   // (e.g. saved in a report) keeps its control so it can still be seen and changed.
   const singles = (dataset.filterFields ?? []).filter((f) => !scopeFields.includes(f) || isActiveFilter(filter.fields?.[f])).map((f) => (
-    <FieldFilter key={f} dataset={dataset} field={f} label={labelOf(f)} value={filter.fields?.[f] ?? null} onChange={(v) => onField(f, v)} />
+    <FieldFilter key={f} dataset={dataset} field={f} label={labelOf(f)} value={filter.fields?.[f] ?? null} onChange={(v) => onField(f, v)} period={period} />
   ))
   // Titled sections, so a field that is offered both ways is not confusing.
   const section = (title: string, hint: string, children: ReactNode) => (
@@ -131,8 +133,10 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
  * Value filter: a searchable dropdown (one value; the first entry means every value) or, instead, "contains" text
  * (e.g. every unit code with "DT-0"). A list kept from a saved report shows as its values.
  */
-function FieldFilter({ dataset, field, label, value, onChange }: { dataset: Dataset; field: string; label: string; value: FieldFilterValue; onChange: (v: FieldFilterValue) => void }) {
-  const vals = useFieldValues(dataset.id, field)
+function FieldFilter({ dataset, field, label, value, onChange, period }: { dataset: Dataset; field: string; label: string; value: FieldFilterValue; onChange: (v: FieldFilterValue) => void; period: { from: string; to: string } | null }) {
+  // Values load when the list is first opened, for the period chosen above (not when the filter opens).
+  const [wanted, setWanted] = useState(false)
+  const vals = useFieldValues(dataset.id, field, period, wanted)
   const list = vals.data?.values ?? []
   const all = tr('Semua {0}', label.toLowerCase())
   const like = value && typeof value === 'object' && !Array.isArray(value) ? value.like : ''
@@ -143,11 +147,17 @@ function FieldFilter({ dataset, field, label, value, onChange }: { dataset: Data
       label={label}
       value={one}
       active={!!one || (Array.isArray(value) && value.length > 1)}
-      disabled={!vals.data}
-      onChange={(v) => onChange(v || null)}
-      placeholder={vals.status === 'error' ? tr('Nilai tidak dapat dimuat') : vals.data ? all : tr('Memuat…')}
+      onOpen={() => setWanted(true)}
+      onChange={(v) => v !== '\u0000loading' && onChange(v || null)}
+      placeholder={vals.status === 'error' ? tr('Nilai tidak dapat dimuat') : one || all}
       searchPlaceholder={tr('Cari {0}…', label.toLowerCase())}
-      options={[{ value: '', label: Array.isArray(value) && value.length > 1 ? filterText(value) : all }, ...list.map((v) => ({ value: v, label: v }))]}
+      options={[
+        { value: '', label: Array.isArray(value) && value.length > 1 ? filterText(value) : all },
+        // The chosen value stays listed while the values load.
+        ...(one && !list.includes(one) ? [{ value: one, label: one }] : []),
+        ...(wanted && !vals.data && vals.status !== 'error' ? [{ value: '\u0000loading', label: tr('Memuat nilai…') }] : []),
+        ...list.map((v) => ({ value: v, label: v })),
+      ]}
     />
     <input
       type="search"
@@ -164,10 +174,12 @@ function FieldFilter({ dataset, field, label, value, onChange }: { dataset: Data
 }
 
 /** Multi-value filter: a dropdown checklist; nothing checked means every value. */
-function ScopeSelect({ dataset, field, label, value, onToggle, onClear }: { dataset: Dataset; field: string; label: string; value: string[]; onToggle: (v: string) => void; onClear: () => void }) {
-  const vals = useFieldValues(dataset.id, field)
+function ScopeSelect({ dataset, field, label, value, onToggle, onClear, period }: { dataset: Dataset; field: string; label: string; value: string[]; onToggle: (v: string) => void; onClear: () => void; period: { from: string; to: string } | null }) {
+  const [wanted, setWanted] = useState(false)
+  const vals = useFieldValues(dataset.id, field, period, wanted)
   return (
     <MultiSelect
+      onOpen={() => setWanted(true)}
       className={s.fbCtl}
       label={label}
       options={vals.data?.values ?? null}

@@ -38,7 +38,14 @@ const ChangePassword = z.object({
   newPassword: z.string().min(8, 'Password baru minimal 8 karakter').max(200),
 })
 const Ident = z.string().min(1).max(128)
-const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal harus YYYY-MM-DD').refine((s) => !Number.isNaN(Date.parse(s)), 'Tanggal tidak valid')
+// A real calendar date: Date.parse alone accepts 2026-02-30 (rolled to March), which the source then refuses.
+const IsoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal harus YYYY-MM-DD')
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`)
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+  }, 'Tanggal tidak valid')
 const QueryLogQuery = z.object({
   from: IsoDate,
   to: IsoDate,
@@ -224,10 +231,15 @@ export function registerRoutes(app: FastifyInstance, k: Container) {
     await k.datasets.remove(req.params.id, u.id)
     return reply.code(204).send()
   })
-  app.get<{ Params: { id: string }; Querystring: { field?: string; q?: string } }>('/api/dw/datasets/:id/values', async (req) => {
+  app.get<{ Params: { id: string }; Querystring: { field?: string; q?: string; from?: string; to?: string } }>('/api/dw/datasets/:id/values', async (req) => {
     const u = requireRole(req)
     if (!req.query.field) throw new AppError(400, 'FIELD_REQUIRED', 'Parameter field wajib diisi.')
-    return k.analytics.values(req.params.id, req.query.field, req.query.q?.trim().slice(0, 50) || null, req.abort, u)
+    // from/to (both or neither): only the values present in the filter period.
+    const { from, to } = req.query
+    if (!!from !== !!to) throw new AppError(400, 'INVALID_PERIOD', 'Isi tanggal mulai dan tanggal akhir bersama-sama.')
+    const period = from && to ? { from: IsoDate.parse(from), to: IsoDate.parse(to) } : null
+    if (period && period.from > period.to) throw new AppError(400, 'INVALID_PERIOD', 'Tanggal mulai harus sebelum tanggal akhir.')
+    return k.analytics.values(req.params.id, req.query.field, req.query.q?.trim().slice(0, 50) || null, req.abort, u, period)
   })
 
   /* ---------------- Organization parameters of a dataset (data access) ---------------- */

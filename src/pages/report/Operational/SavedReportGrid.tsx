@@ -36,7 +36,9 @@ export function SavedReportGrid({ report, dataset, filter, scope, focus, onToggl
     : null
   const windows = windowsOf(Object.fromEntries(measures.map((m) => [m, state.settings[m]])), measures.some((m) => engine.defs.get(m)?.needsMonth))
   const columnDim = state.table.columnDim && !l.dimensions.includes(state.table.columnDim) ? state.table.columnDim : null
-  const hier = useHierarchy(query, withCounts, windows, columnDim)
+  // Last year only when a column compares with it (Growth YoY, the built-in growth measure).
+  const withPrev = measures.some((m) => state.settings[m]?.display?.includes('growth_yoy') || m === 'dx:growth')
+  const hier = useHierarchy(query, withCounts, windows, columnDim, withPrev)
   return query ? (
     <PivotGrid hier={hier} engine={engine} dims={dims} columnChoices={[...fields.values()].filter((f) => f.kind === 'dimension')} periodLabel={`${formatDate(filter.dateFrom)} – ${formatDate(filter.dateTo)}${hier.reportDate ? tr(' · tanggal laporan {0}', formatDate(hier.reportDate)) : ''}`} focus={focus} onToggleFocus={onToggleFocus} state={state} onChangeFilter={onChangeFilter} />
   ) : (
