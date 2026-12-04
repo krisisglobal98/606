@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { AnalyticsService } from './analytics/analyticsService.ts'
 import { ResultCache } from './analytics/resultCache.ts'
+import { FilterValueStore, PgFilterValueStorage } from './analytics/filterValues.ts'
 import { AuthService } from './auth/authService.ts'
 import { LoginLimiter } from './auth/loginLimiter.ts'
 import { CategoryService } from './categories/categoryService.ts'
@@ -55,7 +56,9 @@ export function createContainer(config: Config, log: Logger) {
   const dataAccess = new DataAccessService(db, config, log, orgMaster.load)
   // One bounded result cache for Analisis and grid (key: dataset version + access scope + request).
   const resultCache = new ResultCache(config.limits.resultCacheMs)
-  const analytics = new AnalyticsService(datasets, query, config, dataAccess, resultCache)
+  // Filter values master (dropdowns): built from the sources one dataset at a time, read from DOD's database.
+  const filterValues = new FilterValueStore(new PgFilterValueStorage(db), datasets, query, config, log)
+  const analytics = new AnalyticsService(datasets, query, config, dataAccess, resultCache, filterValues)
   const auth = new AuthService(db, config, log)
   const loginLimiter = new LoginLimiter(config.auth.loginLimit)
   const categories = new CategoryService(db)
@@ -68,7 +71,7 @@ export function createContainer(config: Config, log: Logger) {
   const companyDb = new CompanyDbMap(profile, db)
   const profileOps = new ProfileOps(profile, profileUnits, db, companyDb, blockBudget)
   const vehicleEtl = new VehicleEtl(profile, profileUnits, companyDb, db)
-  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, analytics, auth, access, loginLimiter, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl }
+  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, filterValues, analytics, auth, access, loginLimiter, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl }
 }
 
 export type Container = ReturnType<typeof createContainer>

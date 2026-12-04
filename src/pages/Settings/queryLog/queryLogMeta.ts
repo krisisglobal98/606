@@ -9,6 +9,7 @@ export const KIND_LABELS: Record<string, string> = {
   'dataset.values': tr('Nilai filter'),
   'dataset.coverage': tr('Rentang tanggal dataset'),
   'dataset.org_validation': tr('Validasi akses data'),
+  'dataset.filter_values': tr('Bangun nilai filter'),
   health: tr('Cek kesehatan sumber'),
   'test.ping': tr('Uji koneksi sumber'),
 }

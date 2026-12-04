@@ -28,6 +28,7 @@ import { AppError, notFound } from './errors.ts'
 import { datasetOrgProfile, datasetOrgStatus } from '../dataAccess/datasetOrg.ts'
 import { forDataset, type AccessScope } from '../dataAccess/guard.ts'
 import { autoValidateDatasetOrg, validateDatasetOrg } from '../dataAccess/orgValidation.ts'
+import { filterFieldsOf } from '../analytics/filterValues.ts'
 import { clientIp } from './clientIp.ts'
 import { bearer, requireRole } from './server.ts'
 
@@ -218,13 +219,29 @@ export function registerRoutes(app: FastifyInstance, k: Container) {
     const u = requireRole(req, 'admin', 'analyst')
     const d = await k.datasets.create(CreateDatasetSchema.parse(req.body), u.id)
     const orgValidation = await autoValidateDatasetOrg(k, d, u.id, req.abort)
+    // Its filter values are built in the background (dropdowns read the source until then).
+    void k.filterValues?.enqueue(d.id)
     return reply.code(201).send({ ...d, fields: k.datasets.fields(d), orgValidation })
   })
   app.patch<{ Params: { id: string } }>('/api/dw/datasets/:id', async (req) => {
     const u = requireRole(req, 'admin', 'analyst')
     const d = await k.datasets.update(req.params.id, UpdateDatasetSchema.parse(req.body), u.id)
     const orgValidation = await autoValidateDatasetOrg(k, d, u.id, req.abort)
+    void k.filterValues?.enqueue(d.id)
     return { ...d, fields: k.datasets.fields(d), orgValidation }
+  })
+  // Filter values master of a dataset: its state, and a rebuild on request (admin/analyst; queued, one at a time).
+  app.get<{ Params: { id: string } }>('/api/dw/datasets/:id/filter-values', async (req) => {
+    requireRole(req, 'admin', 'analyst')
+    const d = await k.datasets.get(req.params.id)
+    const st = await k.filterValues.status(d.id)
+    return { status: st, current: !!st && st.status === 'ok' && st.datasetUpdatedAt === d.updatedAt, fields: filterFieldsOf(d) }
+  })
+  app.post<{ Params: { id: string } }>('/api/dw/datasets/:id/filter-values', async (req, reply) => {
+    requireRole(req, 'admin', 'analyst')
+    const d = await k.datasets.get(req.params.id)
+    void k.filterValues.enqueue(d.id)
+    return reply.code(202).send({ queued: true })
   })
   app.delete<{ Params: { id: string } }>('/api/dw/datasets/:id', async (req, reply) => {
     const u = requireRole(req, 'admin', 'analyst')

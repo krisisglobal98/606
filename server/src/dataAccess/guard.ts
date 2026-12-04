@@ -168,6 +168,54 @@ export function rowPredicate(rs: RowScope, s: SemanticSource, expr: (dim: string
   return parts.join(' AND ')
 }
 
+/**
+ * Organization values of source rows as rowPredicate reads them (the source's text expressions of the BU, group,
+ * region, company, ownership, rayon and division dimensions; null = NULL or not mapped in that source).
+ */
+export interface OrgTuple {
+  bu: string | null
+  grp: string | null
+  reg: string | null
+  comp: string | null
+  own: string | null
+  ray: string | null
+  div: string | null
+}
+
+/**
+ * rowPredicate evaluated in memory, rule for rule, for rows already reduced to their organization values (the filter
+ * values master): true exactly when rowPredicate keeps such a row for this scope and source. Keep the two in step;
+ * dataAccessApi.integration.test.ts compares them on real SQL for every test scope.
+ */
+export function tupleAllowed(rs: RowScope, src: string, t: OrgTuple): boolean {
+  if (rs.kind === 'all') return true
+  // No BU in this source: nothing (fail-closed). A NULL BU matches no list (SQL: NULL = ANY(...) is not true).
+  if (!rs.profile.businessUnit?.forms[src] || t.bu == null) return false
+  const form = (dim: OrgDim | 'ambiguous' | null) => (dim && dim !== 'ambiguous' && dim.forms[src] ? dim.forms[src]! : null)
+  const rayF = form(rs.profile.rayon)
+  const divF = form(rs.profile.division)
+  const ownF = form(rs.profile.ownership)
+  let granted = false
+  for (const g of rs.grants) {
+    const inBu = g.unitCodes.includes(t.bu)
+    if (g.ownership) granted ||= !!ownF && inBu && t.own != null && g.ownership.includes(t.own)
+    else if (g.rayon) granted ||= !!rayF && inBu && t.ray === subValue(rayF, g.rayon)
+    else if (g.division) granted ||= !!divF && inBu && t.div === subValue(divF, g.division)
+    else granted ||= inBu
+  }
+  if (!granted) return false
+  // K-09: a mapped Group / Region / Company value must be the BU's master value (NULL is not checked).
+  const inScope = new Set(rs.grants.flatMap((g) => g.unitCodes))
+  const checks: [OrgDim | null, string | null][] = [[rs.profile.group, t.grp], [rs.profile.region, t.reg], [rs.profile.company, t.comp]]
+  for (const [dim, v] of checks) {
+    const f = dim?.forms[src]
+    if (!dim || !f || v == null) continue
+    const want = inScope.has(t.bu) ? expected(f, t.bu, rs.snapshot) : null
+    if (want == null || want !== v) return false
+  }
+  return true
+}
+
 /* ---------------- Data Profil (blocks, vehicles of the master; PIMS ids) ---------------- */
 
 export interface ProfileRecord {

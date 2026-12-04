@@ -158,7 +158,7 @@ describe('route inventory', () => {
     'GET /api/dw/connections', 'GET /api/dw/connections/:id/schemas', 'GET /api/dw/connections/:id/schemas/:schema/tables', 'GET /api/dw/connections/:id/schemas/:schema/tables/:table/columns',
     'GET /api/categories', 'POST /api/categories', 'PATCH /api/categories/:id', 'DELETE /api/categories/:id',
     'GET /api/dw/datasets', 'GET /api/dw/datasets/:id', 'POST /api/dw/datasets/suggest', 'POST /api/dw/datasets', 'PATCH /api/dw/datasets/:id', 'DELETE /api/dw/datasets/:id',
-    'GET /api/dw/datasets/:id/org', 'POST /api/dw/datasets/:id/org-validation', 'GET /api/dw/query-log',
+    'GET /api/dw/datasets/:id/org', 'POST /api/dw/datasets/:id/org-validation', 'GET /api/dw/datasets/:id/filter-values', 'POST /api/dw/datasets/:id/filter-values', 'GET /api/dw/query-log',
     'GET /api/saved-reports', 'POST /api/saved-reports', 'PATCH /api/saved-reports/:id', 'DELETE /api/saved-reports/:id',
     'GET /api/users', 'GET /api/users/:id', 'POST /api/users', 'PUT /api/users/:id', 'GET /api/users/:id/access', 'PUT /api/users/:id/access',
     'GET /api/org/options', 'GET /api/org/status', 'POST /api/org/reload', 'GET /api/profile/status', 'GET /api/profile/vehicles/groups',

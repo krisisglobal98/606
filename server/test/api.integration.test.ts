@@ -21,6 +21,7 @@ import { hashPassword } from '../src/auth/authService.ts'
 import { LoginLimiter } from '../src/auth/loginLimiter.ts'
 import { loadConfig } from '../src/config/config.ts'
 import { createContainer, type Container } from '../src/container.ts'
+import { PgFilterValueStorage } from '../src/analytics/filterValues.ts'
 import { registerRoutes } from '../src/http/routes.ts'
 import { createServer } from '../src/http/server.ts'
 import { createLogger } from '../src/log/logger.ts'
@@ -143,6 +144,31 @@ describe('DOD API on a temporary database', { skip }, () => {
     const full = await json('GET', '/api/health/datawarehouse', { token: s.body.token })
     assert.deepEqual(full.body, { status: 'not_configured', sources: [] })
     assert.equal((await json('GET', '/api/health/database')).body.status, 'up')
+  })
+
+  test('filter values master in DOD database: save, read by field, status, removed with its dataset', async () => {
+    await k.db.query("INSERT INTO dw_connection (id, name, db_type, environment, host, port, database_name, username, password_secret, schema_name, ssl_mode, connect_timeout_ms, command_timeout_ms) VALUES ('c-fv', 'c', 'postgresql', 'dev', 'h', 5432, 'd', 'u', '', 'public', 'disable', 1000, 1000)")
+    await k.db.query("INSERT INTO dor_dataset (id, name, connection_id, schema_name, source_tables, semantic) VALUES ('d-fv', 'FV', 'c-fv', 'public', '{t}', '{}')")
+    const storage = new PgFilterValueStorage(k.db)
+    const row = (field: string, value: string, month: string | null, bu: string | null) => ({ field, src: 'actual', months: month ? [month] : [], value, bu, grp: 'FRG', reg: null, comp: null, own: 'INTI', ray: null, div: '01' })
+    // More rows than one insert batch (5000), with a NULL month and NULL organization values.
+    const many = Array.from({ length: 6200 }, (_, i) => row('blok', `B${String(i).padStart(5, '0')}`, '2026-01-01', 'SAM-1'))
+    await storage.save('d-fv', [...many, row('afdeling', '01', '2026-02-01', 'SAM-1'), row('afdeling', '02', null, null)], { datasetUpdatedAt: '2026-11-01T00:00:00.000Z', fields: ['blok', 'afdeling'], status: 'ok', errorCode: null, rowCount: 6202, durationMs: 12 })
+    const afd = await storage.rows('d-fv', 'afdeling')
+    assert.deepEqual(afd.map((r) => [r.value, r.months, r.bu, r.own]).sort(), [['01', ['2026-02-01'], 'SAM-1', 'INTI'], ['02', [], null, 'INTI']])
+    assert.equal((await storage.rows('d-fv', 'blok')).length, 6200)
+    const st = await storage.status('d-fv')
+    assert.deepEqual([st?.status, st?.datasetUpdatedAt, st?.fields, st?.rowCount], ['ok', '2026-11-01T00:00:00.000Z', ['blok', 'afdeling'], 6202])
+    // A rebuild replaces every row; a failed one keeps the status as failed.
+    await storage.save('d-fv', [row('afdeling', '03', '2026-03-01', 'SAM-2')], { datasetUpdatedAt: '2026-11-02T00:00:00.000Z', fields: ['afdeling'], status: 'ok', errorCode: null, rowCount: 1, durationMs: 1 })
+    assert.deepEqual((await storage.rows('d-fv', 'afdeling')).map((r) => r.value), ['03'])
+    assert.equal((await storage.rows('d-fv', 'blok')).length, 0)
+    await storage.mark('d-fv', { datasetUpdatedAt: '2026-11-02T00:00:00.000Z', fields: ['afdeling'], status: 'failed', errorCode: 'SOURCE_TIMEOUT', rowCount: null, durationMs: 600000 })
+    assert.deepEqual([(await storage.status('d-fv'))?.status, (await storage.status('d-fv'))?.errorCode], ['failed', 'SOURCE_TIMEOUT'])
+    // Deleting the dataset removes its master.
+    await k.db.query("DELETE FROM dor_dataset WHERE id = 'd-fv'")
+    assert.equal((await k.db.query("SELECT count(*)::int AS n FROM dor_filter_value WHERE dataset_id = 'd-fv'")).rows[0]?.n, 0)
+    assert.equal(await storage.status('d-fv'), null)
   })
 
   test('saved reports: name and category required, stay out of the dataset count, owner or admin removes', async () => {

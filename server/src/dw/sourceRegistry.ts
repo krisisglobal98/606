@@ -276,7 +276,9 @@ export class SourceRegistry {
       o.signal?.addEventListener('abort', onAbort, { once: true })
       await client.query('BEGIN READ ONLY')
       await client.query(`SET LOCAL statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`)
-      const res = await client.query<R & pg.QueryResultRow>({ text: sql, values })
+      // The client-side limit follows this statement's own limit (+10 s for the server to cancel first): the pool's
+      // default is sized for report queries, a nightly filter-values build may take minutes.
+      const res = await client.query<R & pg.QueryResultRow>({ text: sql, values, query_timeout: Math.max(1000, Math.round(o.timeoutMs)) + 10_000 } as pg.QueryConfig)
       await client.query('COMMIT')
       const durationMs = Math.round(performance.now() - t0)
       this.queryLog.record({ started, durationMs, connectionId: c.id, datasetId: o.datasetId ?? null, userId: o.userId ?? null, kind: o.kind, status: 'ok', rows: res.rowCount ?? res.rows.length, errorCode: null })

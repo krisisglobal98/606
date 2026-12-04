@@ -11,6 +11,7 @@ import { after, before, describe, test } from 'node:test'
 import type { FastifyInstance } from 'fastify'
 import pg from 'pg'
 import { AnalyticsService } from '../src/analytics/analyticsService.ts'
+import { FilterValueStore, MemoryFilterValueStorage } from '../src/analytics/filterValues.ts'
 import { ResultCache } from '../src/analytics/resultCache.ts'
 import type { User } from '../src/auth/authService.ts'
 import type { Container } from '../src/container.ts'
@@ -21,7 +22,7 @@ import type { QueryEngine } from '../src/dw/queryEngine.ts'
 import { registerRoutes } from '../src/http/routes.ts'
 import { createServer } from '../src/http/server.ts'
 import { createLogger } from '../src/log/logger.ts'
-import { accessConfig, ACTUAL_ROWS, asg, BUDGET_ROWS, dataset, fakeDb, ID, noBu, nonPims, snapshot, tables, TEMP_SQL, UPDATED, user } from './support/dataAccessFixture.ts'
+import { accessConfig, ACTUAL_ROWS, asg, BUDGET_ROWS, dataset, fakeDb, ID, model, noBu, nonPims, snapshot, tables, TEMP_SQL, UPDATED, user } from './support/dataAccessFixture.ts'
 
 const host = process.env.DOD_DB_HOST
 const skip = host ? false : 'set DOD_DB_* (.env) to run the SQL/API data access tests on TEMP tables'
@@ -32,9 +33,14 @@ describe('data access through the API on PostgreSQL (TEMP tables, rolled back)',
   let app: FastifyInstance
   let access: DataAccessService
   let datasets: DatasetService
+  let makeDatasets: () => DatasetService
+  let engineRef: QueryEngine
+  let configRef: never
   const users = new Map<string, User>()
   const f = fakeDb()
-  const DS = { ok: dataset('ds-ok'), partial: dataset('ds-partial'), none: dataset('ds-none', noBu()), nonpims: dataset('ds-nonpims', nonPims()), unverified: dataset('ds-unverified') }
+  const DS = { ok: dataset('ds-ok'), partial: dataset('ds-partial'), none: dataset('ds-none', noBu()), nonpims: dataset('ds-nonpims', nonPims()), unverified: dataset('ds-unverified'),
+    // Every organization dimension as a filter field (filter values master vs live query).
+    fv: dataset('ds-fv', model({ scopeFields: ['bisnis_unit', 'group', 'region', 'company', 'ray', 'afdeling', 'kepemilikan'] })) }
 
   const tok = (name: string, role: User['role'], ...assignments: Parameters<typeof asg>[0][]) => {
     const u = user(name, role)
@@ -53,7 +59,7 @@ describe('data access through the API on PostgreSQL (TEMP tables, rolled back)',
     for (const r of BUDGET_ROWS) await client.query('INSERT INTO t_bud (tanggal, kodebisnisunit, produksi_b) VALUES ($1,$2,$3)', r)
 
     // Validations (K-13): ok, partial; ds-unverified has none.
-    for (const [id, status] of [['ds-ok', 'ok'], ['ds-partial', 'partial'], ['ds-none', 'ok'], ['ds-nonpims', 'ok']] as const)
+    for (const [id, status] of [['ds-ok', 'ok'], ['ds-partial', 'partial'], ['ds-none', 'ok'], ['ds-nonpims', 'ok'], ['ds-fv', 'ok']] as const)
       f.validations.set(id, { status, dataset_updated_at: new Date(UPDATED), checked_at: new Date(), detail: { unmappedShare: id === 'ds-partial' ? 0.1 : 0 } })
 
     tok('sam1', 'viewer', { level: 'BUSINESS_UNIT', orgKind: 'ms_businessunit', orgId: ID.SAM1 })
@@ -89,6 +95,9 @@ describe('data access through the API on PostgreSQL (TEMP tables, rolled back)',
     const row = (d: (typeof all)[number]) => ({ id: d.id, name: d.name, description: '', connection_id: 'pg', schema_name: 'pg_temp', source_tables: d.sourceTables, status: 'active', semantic: d.semantic, category_id: null, category_name: null, parent_id: null, parent_name: null, created_by: null, created_at: new Date(UPDATED), updated_at: new Date(UPDATED) })
     const metaDb = { query: async (sql: string, p: unknown[] = []) => ({ rows: /WHERE d\.id = \$1/.test(sql) ? all.filter((d) => d.id === p[0]).map(row) : all.map(row) }) } as unknown as MetadataDb
     const conn = { id: 'pg', name: 'PG', dbType: 'postgresql', environment: 'test', capabilities: { dataset: true } }
+    makeDatasets = () => new DatasetService(metaDb, { config: () => conn } as never, { get: () => conn, run: async (_c: unknown, sql: string, values: unknown[]) => ({ rows: (await run(sql, values)).rows }) } as never, { table: async (_c: unknown, _s: string, t: string) => tables[t]! } as never, config)
+    engineRef = engine
+    configRef = config
     datasets = new DatasetService(metaDb, { config: () => conn } as never, { get: () => conn, run: async (_c: unknown, sql: string, values: unknown[]) => ({ rows: (await run(sql, values)).rows }) } as never, { table: async (_c: unknown, _s: string, t: string) => tables[t]! } as never, config)
     access = new DataAccessService(f.db, config, log, async () => snapshot())
     // The result cache is ON for every test here: all scope checks below also prove it never crosses scopes.
@@ -304,6 +313,72 @@ describe('data access through the API on PostgreSQL (TEMP tables, rolled back)',
     assert.equal(b.total.cur.produksi, a.total.cur.produksi)
     assert.deepEqual(b.rows.map((x: { cur: unknown }) => x.cur), a.rows.map((x: { cur: unknown }) => x.cur))
     assert.equal(b.total.prev.produksi, null)
+  })
+
+  test('filter values master = live query, for every scope, organization field, period and search (security)', async () => {
+    // Two services with their own caches: the live query, and the master built from the same TEMP tables.
+    const live = new AnalyticsService(makeDatasets(), engineRef, configRef, access)
+    const ds2 = makeDatasets()
+    const store = new FilterValueStore(new MemoryFilterValueStorage(), ds2, engineRef, configRef, log)
+    const master = new AnalyticsService(ds2, engineRef, configRef, access, undefined, store)
+    await store.build(await ds2.get('ds-fv'))
+    const st = await store.status('ds-fv')
+    assert.equal(st?.status, 'ok', JSON.stringify(st))
+    const fields = ['bisnis_unit', 'group', 'region', 'company', 'ray', 'afdeling', 'kepemilikan']
+    const periods = [null, { from: '2026-01-05', to: '2026-01-06' }, { from: '2026-01-01', to: '2026-01-31' }, { from: '2026-02-01', to: '2026-02-28' }]
+    const tokens = ['frg', 'own', 'rayon', 'div', 'gmk', 'wil', 'region', 'company', 'sam1', 'multi', 'auditor', 'admin', 'nobody']
+    const outcome = async (svc: AnalyticsService, t: string, field: string, period: { from: string; to: string } | null, q: string | null) => {
+      try {
+        return JSON.stringify(await svc.values('ds-fv', field, q, undefined, users.get(`t-${t}`)!, period))
+      } catch (e) {
+        return `refused ${(e as { code?: string }).code}`
+      }
+    }
+    let compared = 0
+    const seen = new Set<string>()
+    let withValues = 0
+    for (const t of tokens)
+      for (const field of fields)
+        for (const period of periods)
+          for (const q of [null, 'sam']) {
+            // A month-precision period: compare whole months (the master keeps months, the live query days).
+            const p = period && period.from.slice(8) === '01' ? period : period && { from: '2026-01-01', to: '2026-01-31' }
+            const a = await outcome(live, t, field, p, q)
+            const b = await outcome(master, t, field, p, q)
+            assert.equal(b, a, `${t} · ${field} · ${JSON.stringify(p)} · q=${q}`)
+            compared++
+            seen.add(a)
+            if (a.includes(String.raw`"values":["`)) withValues++
+          }
+    assert.ok(compared >= tokens.length * fields.length * 4)
+    // Not a comparison of empty answers: many lists hold values, and they differ between scopes.
+    assert.ok(withValues > 100, `${withValues} answers with values`)
+    assert.ok(seen.size > 20, `${seen.size} distinct answers`)
+    // The master answered (not the live fallback): its status is current and a build ran once.
+    assert.equal((await store.status('ds-fv'))?.datasetUpdatedAt, (await ds2.get('ds-fv')).updatedAt)
+  })
+
+  test('filter values master: stale for another dataset version (live until rebuilt)', async () => {
+    const ds2 = makeDatasets()
+    const storage = new MemoryFilterValueStorage()
+    const store = new FilterValueStore(storage, ds2, engineRef, configRef, log)
+    const d = await ds2.get('ds-fv')
+    await store.build(d)
+    const rs = { kind: 'all', fingerprint: 'all' } as never
+    assert.ok(await store.values(d, 'bisnis_unit', rs, null, null, 100))
+    assert.equal(await store.values({ ...d, updatedAt: '2030-01-01T00:00:00.000Z' }, 'bisnis_unit', rs, null, null, 100), null, 'a changed dataset is not served from an old master')
+    assert.equal(await store.values(d, 'tidak_ada', rs, null, null, 100), null, 'a field outside the master: live')
+    // A "building" state left by a stopped process: rebuilt on the next request once older than a build can take.
+    const ok = storage.data.get('ds-fv')!
+    storage.data.set('ds-fv', { rows: ok.rows, status: { ...ok.status, status: 'building', builtAt: new Date(Date.now() - 12 * 60_000).toISOString() } })
+    assert.equal(await store.values(d, 'bisnis_unit', rs, null, null, 100), null)
+    for (let i = 0; i < 50 && (await store.status('ds-fv'))?.status !== 'ok'; i++) await new Promise((r) => setTimeout(r, 100))
+    assert.equal((await store.status('ds-fv'))?.status, 'ok', 'rebuilt after being left "building"')
+    // A recent "building" is not started twice.
+    storage.data.set('ds-fv', { rows: ok.rows, status: { ...ok.status, status: 'building', builtAt: new Date().toISOString() } })
+    assert.equal(await store.values(d, 'bisnis_unit', rs, null, null, 100), null)
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal((await store.status('ds-fv'))?.status, 'building')
   })
 
   test('distinct values and search: only values inside the scope; cache never crosses scopes', async () => {

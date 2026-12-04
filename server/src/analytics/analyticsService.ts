@@ -15,6 +15,7 @@ import type { QueryEngine } from '../dw/queryEngine.ts'
 import { dialectOf, quoteIdent } from '../dw/sql.ts'
 import { AppError, badRequest } from '../http/errors.ts'
 import type { RowScope } from '../dataAccess/guard.ts'
+import type { FilterValueStore } from './filterValues.ts'
 import { ResultCache, scopeKey, stableKey } from './resultCache.ts'
 import { dimCol, levelOf, SqlBuilder, type DateWindow } from './sqlBuilder.ts'
 
@@ -97,14 +98,19 @@ export class AnalyticsService {
   private readonly config: Config
   private readonly access: Pick<DataAccessService, 'rowScope'>
   private readonly cache: ResultCache | undefined
+  private readonly filterValues: FilterValueStore | undefined
 
-  /** `cache`: optional result cache (see resultCache.ts); without it every query runs at the source. */
-  constructor(datasets: DatasetService, engine: QueryEngine, config: Config, access: Pick<DataAccessService, 'rowScope'>, cache?: ResultCache) {
+  /**
+   * `cache`: optional result cache (see resultCache.ts); without it every query runs at the source.
+   * `filterValues`: the filter values master; without it (or while it is not current) values come from the source.
+   */
+  constructor(datasets: DatasetService, engine: QueryEngine, config: Config, access: Pick<DataAccessService, 'rowScope'>, cache?: ResultCache, filterValues?: FilterValueStore) {
     this.datasets = datasets
     this.engine = engine
     this.config = config
     this.access = access
     this.cache = cache
+    this.filterValues = filterValues
   }
 
   /**
@@ -133,6 +139,9 @@ export class AnalyticsService {
     // The scope fingerprint is part of the key: values of one scope are never served to another.
     const key = `vals|${d.id}|${d.updatedAt}|${field}|${q ?? ''}|${period ? `${period.from}..${period.to}` : ''}|${scope.fingerprint}`
     return this.datasets.cached(key, 30 * 60_000, async () => {
+      // The master (DOD's database) when it is current for this dataset version; otherwise the source, as before.
+      const fromMaster = await this.filterValues?.values(d, field, scope, period ?? null, q, max)
+      if (fromMaster) return fromMaster
       const parts: string[] = []
       const p = b.dialect.params()
       for (const s of d.semantic.sources) {

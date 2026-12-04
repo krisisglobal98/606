@@ -11,6 +11,14 @@ import { tr } from '@/i18n'
 const e = encodeURIComponent
 const table = (c: string, s: string, t: string) => `/dw/connections/${e(c)}/schemas/${e(s)}/tables/${e(t)}`
 
+/** State of a dataset's filter values master (server analytics/filterValues.ts). */
+export interface FilterValuesInfo {
+  status: { status: 'building' | 'ok' | 'failed'; datasetUpdatedAt: string | null; fields: string[]; errorCode: string | null; rowCount: number | null; durationMs: number | null; builtAt: string } | null
+  /** Built from the current version of the dataset: dropdowns read it. */
+  current: boolean
+  fields: string[]
+}
+
 export const dataWarehouseService = {
   /** The connections of .env (names and types only). */
   getConnections: (signal?: AbortSignal) => requestJson<DwConnection[]>('/dw/connections', { signal }),
@@ -29,6 +37,9 @@ export const dataWarehouseService = {
   updateDataset: (id: string, patch: Partial<Pick<WhDataset, 'name' | 'description' | 'status' | 'semantic'>> & { categoryId?: string | null }) =>
     requestJson<WhDataset>(`/dw/datasets/${e(id)}`, { method: 'PATCH', body: patch }),
   /** Organization parameters of the dataset and its stored validation (admin, analyst). */
+  /** Filter values master of a dataset (dropdowns): its state, and a rebuild (queued). */
+  getFilterValues: (id: string, signal?: AbortSignal) => requestJson<FilterValuesInfo>(`/dw/datasets/${e(id)}/filter-values`, { signal }),
+  rebuildFilterValues: (id: string) => requestJson<{ queued: boolean }>(`/dw/datasets/${e(id)}/filter-values`, { method: 'POST' }),
   getDatasetOrg: (id: string, signal?: AbortSignal) => requestJson<DatasetOrgInfo>(`/dw/datasets/${e(id)}/org`, { signal }),
   /** Validates the Business Unit values of the sources against the PIMS master (counts only). */
   validateDatasetOrg: (id: string) =>

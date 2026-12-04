@@ -1383,4 +1383,17 @@ export const en: Record<string, string> = {
   "— urut menurut nilai —": "— by value —",
   // Filter values loaded on open, 2026-12-04
   "Memuat nilai…": "Loading values…",
+  // Filter values master, 2026-12-04
+  "Nilai filter sedang dibangun ulang dari sumber.": "The filter values are being rebuilt from the source.",
+  "Nilai filter gagal dibangun ulang.": "The filter values could not be rebuilt.",
+  "Belum dibangun: dropdown filter membaca sumber langsung (lebih lambat).": "Not built yet: filter dropdowns read the source directly (slower).",
+  "Sedang dibangun dari sumber…": "Being built from the source…",
+  "Gagal dibangun ({0}); dropdown membaca sumber langsung. Coba bangun ulang.": "Build failed ({0}); dropdowns read the source directly. Try rebuilding.",
+  "Siap: dropdown filter membaca daftar ini.": "Ready: filter dropdowns read this list.",
+  "Dataset sudah diubah sesudahnya: dropdown membaca sumber langsung sampai dibangun ulang.": "The dataset was changed since: dropdowns read the source directly until it is rebuilt.",
+  "Daftar nilai dropdown filter, dibangun dari sumber setelah dataset disimpan, setiap malam pukul 02.00, atau dari tombol ini.": "The values of the filter dropdowns, built from the source after the dataset is saved, every night at 02:00, or with this button.",
+  "Bangun ulang nilai filter": "Rebuild filter values",
+  "Terakhir {0} · {1} baris · {2} detik · field: {3}": "Last {0} · {1} rows · {2} seconds · fields: {3}",
+  // Query log kind
+  "Bangun nilai filter": "Build filter values",
 }

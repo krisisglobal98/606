@@ -39,6 +39,8 @@ async function main() {
   const app = createServer(config, log, k.auth)
   registerRoutes(app, k)
   await app.listen({ host: config.api.host, port: config.api.port })
+  // Filter values master: a catch-up shortly after start, then every night (one build at a time).
+  const stopFilterValues = k.filterValues.schedule()
 
   // Shutdown: once (a second signal is ignored), every step on its own (one failing step never skips the others), the
   // application database last (the query log is written to it), and a hard limit so a hung pool cannot keep the
@@ -60,6 +62,7 @@ async function main() {
       process.exit(1)
     }, SHUTDOWN_LIMIT_MS)
     limit.unref()
+    stopFilterValues()
     await step('http', () => app.close())
     await step('queryLog', () => k.queryLog.flush())
     await step('sources', () => k.sources.closeAll())

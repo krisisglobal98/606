@@ -16,6 +16,7 @@ import type { SemanticModel, WhDataset } from '@/types/warehouse'
 import { formatDateTime } from '@/utils/format'
 import { DeleteDatasetModal } from '../Dataset/DeleteDatasetModal'
 import { DatasetAccessCard } from './DatasetAccessCard'
+import { FilterValuesCard } from './FilterValuesCard'
 import { savedValidationToast } from './datasetAccessMeta'
 import { localProblems, MappingEditor, type TableColumns } from './MappingEditor'
 import s from './Warehouse.module.css'
@@ -126,6 +127,7 @@ function Detail({ d, onSaved }: { d: WhDataset; onSaved: () => void }) {
       </Card>
 
       {(role === 'admin' || role === 'analyst') && <DatasetAccessCard d={d} canValidate />}
+      {(role === 'admin' || role === 'analyst') && <FilterValuesCard d={d} />}
 
       <Card
         title={tr('Pemetaan semantik')}

@@ -58,6 +58,8 @@ export interface SqlDialect {
   inList(expr: string, arrayParam: string): string
   /** Aggregate, optionally restricted to rows matching `cond` (NULL when no row matched, except COUNT). */
   agg(fn: 'SUM' | 'MAX' | 'COUNT' | 'COUNT_DISTINCT', expr: string | null, cond?: string | null): string
+  /** The distinct values of a text expression in a group, comma separated. */
+  distinctList(expr: string): string
   /** expr contains the text of `param` (case-insensitive); the param holds containsValue(text). */
   contains(expr: string, param: string): string
   containsValue(text: string): string
@@ -82,6 +84,7 @@ const postgres: SqlDialect = {
   agg: (fn, e, cond) => `${fn === 'COUNT_DISTINCT' ? `COUNT(DISTINCT ${e})` : `${fn}(${e ?? '*'})`}${cond ? ` FILTER (WHERE ${cond})` : ''}`,
   // ILIKE with the wildcards of the text escaped: "10%" means the characters 1, 0, %.
   contains: (e, p) => `${e} ILIKE ${p}`,
+  distinctList: (e) => `string_agg(DISTINCT ${e}, ',')`,
   containsValue: (t) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
   lastBy: (e, o, cond) => `(array_agg(${e} ORDER BY ${o} DESC)${cond ? ` FILTER (WHERE ${cond})` : ''})[1]`,
   sentinel: 'chr(1)',
@@ -101,6 +104,7 @@ const clickhouse: SqlDialect = {
   agg: (fn, e, cond) =>
     fn === 'COUNT_DISTINCT' ? (cond ? `uniqExactIf(${e}, ${cond})` : `uniqExact(${e})`) : cond ? (fn === 'COUNT' ? `countIf(${cond})` : `${fn.toLowerCase()}IfOrNull(${e}, ${cond})`) : `${fn}(${e ?? '*'})`,
   contains: (e, p) => `positionCaseInsensitiveUTF8(${e}, ${p}) > 0`,
+  distinctList: (e) => `arrayStringConcat(groupUniqArray(${e}), ',')`,
   containsValue: (t) => t,
   lastBy: (e, o, cond) => (cond ? `argMaxIfOrNull(${e}, ${o}, ${cond})` : `argMaxOrNull(${e}, ${o})`),
   sentinel: 'char(1)',
