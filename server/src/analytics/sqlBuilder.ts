@@ -8,6 +8,8 @@
  * Shape of the generated statement, per source (e.g. aktual, budget):
  *
  *   src_r  : rows in the date windows + filters, projected to normalised dimension expressions (text)
+ *   src_b  : (PostgreSQL, no distinct counts) src_r grouped once by every dimension + entity key + window set;
+ *            the steps below read it instead of src_r (one parallel GROUP BY instead of one pass per set)
  *   src_e  : (only with snapshot measures) one row per entity, MAX(stock) / SUM(flow)
  *   src_a  : GROUPING SETS rollup (subtotals per hierarchy level)
  *
@@ -211,10 +213,43 @@ export class SqlBuilder {
           return [`${D.toFloat(c ? quoteIdent(this.column(s, c).name) : 'NULL')} AS ${sk(i)}`]
         }),
       ]
-      ctes.push(`${s.alias}_r AS (SELECT ${proj.join(', ')} FROM ${t} WHERE ${where.join(' AND ')})`)
-
-      const win = (w: (typeof winParams)[number]) => (multi ? `dt >= ${w.from} AND dt < ${w.to} + 1` : null)
       const dimList = r.dims.map((_, i) => dimCol(i))
+      const eList = entity.map((_, i) => `e${i}`)
+      // Pre-aggregation (PostgreSQL): the rows are grouped ONCE by every dimension and entity key (and the set of
+      // windows a row falls in), then subtotals, snapshot values and windows are computed from that much smaller
+      // set. GROUPING SETS straight on the source rows read and hash them once per set, without parallel workers;
+      // one plain GROUP BY runs in parallel. Same results: SUM of sums, MAX of maxes, the last value of the group
+      // with the latest date, counts summed. Not for distinct counts (they do not add up).
+      const preKeys = [...dimList, ...eList, ...(multi ? ['wk'] : [])]
+      const pre = D.kind === 'postgresql' && !ms.some((m) => m.type === 'distinct') && preKeys.length > 0
+      const bit = (k: number) => 2 ** k
+      if (pre && multi) proj.push(`(${winParams.map((w, k) => `CASE WHEN ${dc} >= ${w.from} AND ${dc} < ${w.to} + 1 THEN ${bit(k)} ELSE 0 END`).join(' + ')}) AS wk`)
+      ctes.push(`${s.alias}_r AS (SELECT ${proj.join(', ')} FROM ${t} WHERE ${where.join(' AND ')})`)
+      const rowsOf = pre ? `${s.alias}_b` : `${s.alias}_r`
+      if (pre) {
+        const agg = ms.flatMap((m) => {
+          const c = quoteIdent(`c_${m.id}`)
+          if (m.type === 'snapshot' && m.pick === 'last') return [`${D.lastBy(c, 'dt')} AS ${c}`, `MAX(dt) AS ${quoteIdent(`t_${m.id}`)}`]
+          return [`${D.agg(m.type === 'snapshot' ? 'MAX' : 'SUM', c)} AS ${c}`]
+        })
+        const sortMin = r.dims.flatMap((_, i) => (sorted[i] ? [`MIN(${sk(i)}) AS ${sk(i)}`] : []))
+        ctes.push(`${s.alias}_b AS (SELECT ${[...preKeys, ...sortMin, ...agg, 'COUNT(*) AS n'].join(', ')} FROM ${s.alias}_r GROUP BY ${preKeys.join(', ')})`)
+      }
+
+      const win = (w: (typeof winParams)[number]) => {
+        if (!multi) return null
+        return pre ? `(wk & ${bit(winParams.indexOf(w))}) <> 0` : `dt >= ${w.from} AND dt < ${w.to} + 1`
+      }
+      /** Aggregate of a base measure over the rows (source rows, or pre-aggregated rows) in window w. */
+      const measureAgg = (m: BaseMeasure, w: (typeof winParams)[number]) => {
+        const c = quoteIdent(`c_${m.id}`)
+        if (m.type === 'distinct') return D.agg('COUNT_DISTINCT', c, win(w))
+        if (m.type !== 'snapshot') return D.agg('SUM', c, win(w))
+        if (m.pick === 'last') return D.lastBy(c, pre ? quoteIdent(`t_${m.id}`) : 'dt', win(w))
+        return D.agg('MAX', c, win(w))
+      }
+      // Row count in window w: 0 (not NULL) when no row of the group is in it, as COUNT(*) FILTER gives.
+      const countAgg = (w: (typeof winParams)[number]) => (pre ? `COALESCE(${D.agg('SUM', 'n', win(w))}, 0)` : D.agg('COUNT', null, win(w)))
       const sortAgg = r.dims.flatMap((_, i) => (sorted[i] ? [`MIN(${sk(i)}) AS ${sk(i)}`] : []))
       // Output list of src_a: the month key back to text (GROUP BY / GROUPING still refer to the input column).
       const dimOut = r.dims.map((d, i) => (d === 'tanggal' && D.monthKey && D.monthKeyText ? `${D.monthKeyText(dimCol(i))} AS ${dimCol(i)}` : dimCol(i)))
@@ -226,27 +261,22 @@ export class SqlBuilder {
         // One stock value per entity AT EVERY GROUPING LEVEL: the entity keys join each grouping set, so a subtotal
         // over dimensions that are not part of the entity (jobcode, day, …) still takes each entity's stock once,
         // instead of summing the per-leaf values (area counted once per jobcode × day). Flows stay plain sums.
-        const eList = entity.map((_, i) => `e${i}`)
         const inner = [
           ...dimList,
           `${grouping} AS g`,
           ...sortAgg,
           ...winParams.flatMap((w) => [
-            ...ms.map((m) => {
-              const c = quoteIdent(`c_${m.id}`)
-              const e = m.type !== 'snapshot' ? D.agg('SUM', c, win(w)) : m.pick === 'last' ? D.lastBy(c, 'dt', win(w)) : D.agg('MAX', c, win(w))
-              return `${e} AS ${quoteIdent(mcol(m.id, w.id))}`
-            }),
-            `${D.agg('COUNT', null, win(w))} AS ${quoteIdent(ncol(s.alias, w.id))}`,
+            ...ms.map((m) => `${measureAgg(m, w)} AS ${quoteIdent(mcol(m.id, w.id))}`),
+            `${countAgg(w)} AS ${quoteIdent(ncol(s.alias, w.id))}`,
           ]),
         ]
         const eSets = `GROUPING SETS (${r.groupingSets.map((g) => `(${[...g.map(dimCol), ...eList].join(', ')})`).join(', ')})`
-        ctes.push(`${s.alias}_e AS (SELECT ${inner.join(', ')} FROM ${s.alias}_r GROUP BY ${eSets})`)
+        ctes.push(`${s.alias}_e AS (SELECT ${inner.join(', ')} FROM ${rowsOf} GROUP BY ${eSets})`)
         const outer = [...dimOut, 'g', ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `SUM(${quoteIdent(mcol(m.id, w.id))}) AS ${quoteIdent(mcol(m.id, w.id))}`), `SUM(${quoteIdent(ncol(s.alias, w.id))}) AS ${quoteIdent(ncol(s.alias, w.id))}`])]
         ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${s.alias}_e GROUP BY ${['g', ...dimList].join(', ')})`)
       } else {
-        const outer = [...dimOut, `${grouping} AS g`, ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `${D.agg(m.type === 'distinct' ? 'COUNT_DISTINCT' : 'SUM', quoteIdent(`c_${m.id}`), win(w))} AS ${quoteIdent(mcol(m.id, w.id))}`), `${D.agg('COUNT', null, win(w))} AS ${quoteIdent(ncol(s.alias, w.id))}`])]
-        ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${s.alias}_r GROUP BY ${sets})`)
+        const outer = [...dimOut, `${grouping} AS g`, ...sortAgg, ...winParams.flatMap((w) => [...ms.map((m) => `${measureAgg(m, w)} AS ${quoteIdent(mcol(m.id, w.id))}`), `${countAgg(w)} AS ${quoteIdent(ncol(s.alias, w.id))}`])]
+        ctes.push(`${s.alias}_a AS (SELECT ${outer.join(', ')} FROM ${rowsOf} GROUP BY ${sets})`)
       }
     }
 

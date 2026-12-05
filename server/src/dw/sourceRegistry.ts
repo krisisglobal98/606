@@ -44,6 +44,13 @@ export interface RunOptions {
    * other error (connection, authentication, server) is classified without details, as always.
    */
   sqlErrors?: boolean
+  /**
+   * A report aggregate (grid, Analisis): PostgreSQL may not read the table through a plain index scan for it. With
+   * DOD's GROUP BY on an indexed column (e.g. blok) the planner otherwise walks a 5 GB table in index order (random
+   * reads, ~20 s for a year instead of ~2 s in table order). Bitmap index scans stay on, so a narrow filter (one
+   * unit, one month) still uses its index. Only this statement's transaction (SET LOCAL).
+   */
+  aggregate?: boolean
 }
 
 export interface RunResult<R> {
@@ -276,6 +283,7 @@ export class SourceRegistry {
       o.signal?.addEventListener('abort', onAbort, { once: true })
       await client.query('BEGIN READ ONLY')
       await client.query(`SET LOCAL statement_timeout = ${Math.max(1000, Math.round(o.timeoutMs))}`)
+      if (o.aggregate) await client.query('SET LOCAL enable_indexscan = off')
       // The client-side limit follows this statement's own limit (+10 s for the server to cancel first): the pool's
       // default is sized for report queries, a nightly filter-values build may take minutes.
       const res = await client.query<R & pg.QueryResultRow>({ text: sql, values, query_timeout: Math.max(1000, Math.round(o.timeoutMs)) + 10_000 } as pg.QueryConfig)

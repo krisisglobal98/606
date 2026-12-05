@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, afterEach, before, describe, test } from 'node:test'
 import type { FastifyInstance } from 'fastify'
 import pg from 'pg'
 import { hashPassword } from '../src/auth/authService.ts'
@@ -53,7 +53,16 @@ describe('DOD API on a temporary database', { skip }, () => {
     const r = await app.inject({ method, url, payload: opts.body as object | undefined, remoteAddress: opts.ip ?? '10.0.0.1', headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {} })
     return { status: r.statusCode, headers: r.headers, type: String(r.headers['content-type'] ?? ''), body: r.body ? JSON.parse(r.body) : null }
   }
-  const login = (username: string, password: string, ip?: string) => json('POST', '/api/auth/login', { body: { username, password }, ip })
+  // Sessions opened by a test end with it (one user, one device: the next test may sign the same user in elsewhere).
+  const opened: string[] = []
+  const login = async (username: string, password: string, ip?: string) => {
+    const r = await json('POST', '/api/auth/login', { body: { username, password }, ip })
+    if (r.status === 200) opened.push(r.body.token)
+    return r
+  }
+  afterEach(async () => {
+    for (const token of opened.splice(0)) await json('POST', '/api/auth/logout', { token })
+  })
 
   before(async () => {
     await onServer(`CREATE DATABASE ${DB}`)
@@ -117,6 +126,66 @@ describe('DOD API on a temporary database', { skip }, () => {
     assert.equal((await json('GET', '/api/auth/me', { token: s.body.token })).status, 401)
   })
 
+  test('one user, one device: another device is refused, takeOver moves the account and tells the old browser why', async () => {
+    await k.db.query("INSERT INTO dor_user (id, username, name, role, password_hash) VALUES ('u-dev01', 'dev1', 'Dev Satu', 'viewer', $1), ('u-dev02', 'dev2', 'Dev Dua', 'viewer', $1)", [await hashPassword(viewerPassword)])
+    const signIn = (username: string, ip: string, takeOver?: boolean) => json('POST', '/api/auth/login', { body: { username, password: viewerPassword, ...(takeOver ? { takeOver } : {}) }, ip })
+    const me = (token: string) => json('GET', '/api/auth/me', { token })
+    const a1 = await signIn('dev1', '10.0.1.1')
+    assert.equal(a1.status, 200)
+    // The same account on another laptop: refused, no session.
+    const other = await signIn('dev1', '10.0.1.2')
+    assert.equal(other.status, 409)
+    assert.equal(other.body.error.code, 'ACCOUNT_IN_USE')
+    assert.match(other.body.error.message, /sedang dipakai di perangkat lain/)
+    assert.ok(!('token' in other.body))
+    assert.equal((await k.db.query("SELECT count(*)::int AS n FROM dor_session WHERE user_id = 'u-dev01'")).rows[0]?.n, 1)
+    // Another browser of the same device: allowed.
+    const a2 = await signIn('dev1', '10.0.1.1')
+    assert.equal(a2.status, 200)
+    // A wrong password learns nothing about where the account is used.
+    const wrong = await json('POST', '/api/auth/login', { body: { username: 'dev1', password: 'not-it' }, ip: '10.0.1.2' })
+    assert.equal(wrong.body.error.code, 'INVALID_CREDENTIALS')
+    // takeOver: both sessions of the first laptop end; they are told why; the account is now on the second laptop.
+    const b = await signIn('dev1', '10.0.1.2', true)
+    assert.equal(b.status, 200)
+    for (const t of [a1.body.token, a2.body.token]) {
+      const r = await me(t)
+      assert.equal(r.status, 401)
+      assert.equal(r.body.error.code, 'SESSION_TAKEN_OVER')
+      assert.match(r.body.error.message, /akun ini masuk di perangkat lain/)
+    }
+    assert.equal((await me(b.body.token)).status, 200)
+    const audit = await k.db.query<{ detail: { sessionsEnded: number } }>("SELECT detail FROM dor_audit WHERE user_id = 'u-dev01' AND action = 'auth.account_takeover'")
+    assert.deepEqual(audit.rows.map((r) => r.detail.sessionsEnded), [2])
+    // The first laptop cannot come back without taking the account over again.
+    assert.equal((await signIn('dev1', '10.0.1.1')).body.error?.code, 'ACCOUNT_IN_USE')
+
+    // Another user on the device of dev1: DEVICE_IN_USE; dev2 is not active elsewhere so no account message.
+    const d = await signIn('dev2', '10.0.1.2')
+    assert.equal(d.body.error.code, 'DEVICE_IN_USE')
+    assert.doesNotMatch(d.body.error.message, /juga sedang dipakai/)
+    // dev2 on its own device, then on dev1's device: both refusals apply and the message says both.
+    assert.equal((await signIn('dev2', '10.0.1.3')).status, 200)
+    const both = await signIn('dev2', '10.0.1.2')
+    assert.equal(both.body.error.code, 'DEVICE_IN_USE')
+    assert.match(both.body.error.message, /juga sedang dipakai di perangkat lain/)
+    const d2 = await signIn('dev2', '10.0.1.2', true)
+    assert.equal(d2.status, 200)
+    const dev1Out = await me(b.body.token)
+    assert.equal(dev1Out.body.error.code, 'SESSION_TAKEN_OVER')
+    assert.match(dev1Out.body.error.message, /akun lain masuk di perangkat ini/)
+
+    // A normal sign-out is not reported as a takeover.
+    await json('POST', '/api/auth/logout', { token: d2.body.token })
+    assert.equal((await me(d2.body.token)).body.error.code, 'UNAUTHENTICATED')
+
+    // Two laptops signing in to one account at the same moment: exactly one gets in.
+    await k.db.query("DELETE FROM dor_session WHERE user_id IN ('u-dev01', 'u-dev02')")
+    const race = await Promise.all([signIn('dev1', '10.0.1.21'), signIn('dev1', '10.0.1.22'), signIn('dev1', '10.0.1.23')])
+    assert.deepEqual(race.map((r) => r.status).sort(), [200, 409, 409])
+    await k.db.query("DELETE FROM dor_session WHERE user_id IN ('u-dev01', 'u-dev02')")
+  })
+
   test('repeated failures are throttled with 429 + Retry-After, then recover', async () => {
     const ip = '10.0.0.50'
     for (let i = 0; i < 3; i++) {
@@ -130,7 +199,10 @@ describe('DOD API on a temporary database', { skip }, () => {
     assert.equal(blocked.headers['retry-after'], '900')
     assert.ok(!('token' in blocked.body), 'no session while throttled, even with the right password')
     // Another client is unaffected.
-    assert.equal((await login('admin', adminPassword, '10.0.0.51')).status, 200)
+    const other = await login('admin', adminPassword, '10.0.0.51')
+    assert.equal(other.status, 200)
+    // That client signs out again, so the account is free for the first one (one user, one device).
+    await json('POST', '/api/auth/logout', { token: other.body.token })
     t += 15 * 60_000
     assert.equal((await login('admin', adminPassword, ip)).status, 200)
   })

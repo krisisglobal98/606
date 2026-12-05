@@ -156,7 +156,7 @@ export class GridService {
       // A matrix has a statement row per row × column (plus the row totals).
       limit: colDim ? (GRID_MAX_ROWS + 2) * (GRID_MAX_COLUMNS + 2) : GRID_MAX_ROWS + 2,
     })
-    const res = await this.engine.execute({ connectionId: d.connectionId, sql: built.sql, params: built.params, kind: 'analytics.grid', datasetId: d.id, userId, timeoutMs: this.config.limits.analyticsTimeoutMs }, signal)
+    const res = await this.engine.execute({ connectionId: d.connectionId, sql: built.sql, params: built.params, kind: 'analytics.grid', datasetId: d.id, userId, timeoutMs: this.config.limits.analyticsTimeoutMs, aggregate: true }, signal)
 
     const num = (v: unknown) => (v == null ? null : Number(v))
     const agg = (r: Record<string, unknown>) => {

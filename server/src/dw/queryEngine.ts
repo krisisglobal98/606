@@ -13,6 +13,8 @@ export interface EngineQuery {
   timeoutMs?: number
   datasetId?: string | null
   userId?: string | null
+  /** A report aggregate over a large share of a table (see RunOptions.aggregate). */
+  aggregate?: boolean
 }
 
 export interface EngineResult {

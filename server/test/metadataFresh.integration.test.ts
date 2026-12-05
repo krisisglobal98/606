@@ -52,6 +52,14 @@ describe('source columns: fresh read after a column is added', { skip }, () => {
     assert.deepEqual(await names(), ['tanggal', 'business_unit', 'km', 'bbm', 'afdeling', 'km_per_l'], 'the cache the dataset queries read is refreshed')
   })
 
+  test('a report aggregate runs without plain index scans, only in its own transaction', async () => {
+    const c = sources.list()[0]!
+    const setting = async (aggregate?: boolean) =>
+      (await sources.run<{ v: string }>(c, "SELECT current_setting('enable_indexscan') AS v, current_setting('enable_bitmapscan') AS b", [], { kind: 'test', timeoutMs: 5000, aggregate })).rows[0]
+    assert.deepEqual(await setting(true), { v: 'off', b: 'on' })
+    assert.deepEqual(await setting(), { v: 'on', b: 'on' }, 'the pooled session is back to the default')
+  })
+
   test('a view is read like a table (columns, kind)', async () => {
     await admin.query(`CREATE VIEW ${SCHEMA}.v_unit AS SELECT tanggal, business_unit, km FROM ${SCHEMA}.unit_harian`)
     const t = await meta.table(sources.list()[0]!, SCHEMA, 'v_unit', undefined, true)

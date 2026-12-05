@@ -66,3 +66,25 @@ describe('daily time dimension', () => {
     assert.equal(valueLabel('hari', null), '(kosong)')
   })
 })
+
+describe('pre-aggregation (src_b)', () => {
+  const distinctModel: SemanticModel = { ...model, measures: [...model.measures, { id: 'npt', label: 'Jumlah PT', unit: 'PT', decimals: 0, type: 'distinct', source: 'actual', column: 'pt' }] }
+  const req = (measures: string[]) => ({ dims: ['pt'], groupingSets: [[0], []], measures, windows: [{ id: 'cur', from: '2026-01-01', to: '2026-12-31' }, { id: 'hi', from: '2026-06-15', to: '2026-06-15' }], filters: [], scope: { kind: 'all' as const, fingerprint: 'all' as const }, limit: 100 })
+
+  test('PostgreSQL: the rows are grouped once, then the sets and windows read that (window membership as bits)', () => {
+    const q = new SqlBuilder(model, 'public', tables, dialectOf('postgresql')).build(req(['ton']))
+    assert.match(q.sql, /AS wk FROM "public"\."produksi"/)
+    assert.match(q.sql, /actual_b AS \(SELECT d0, wk, SUM\("c_ton"\) AS "c_ton", COUNT\(\*\) AS n FROM actual_r GROUP BY d0, wk\)/)
+    assert.match(q.sql, /actual_a AS \(SELECT .* FROM actual_b GROUP BY GROUPING SETS/)
+    assert.match(q.sql, /SUM\("c_ton"\) FILTER \(WHERE \(wk & 2\) <> 0\)/)
+    assert.match(q.sql, /COALESCE\(SUM\(n\) FILTER \(WHERE \(wk & 1\) <> 0\), 0\)/)
+  })
+
+  test('not with a distinct count (it does not add up), nor in ClickHouse', () => {
+    const pg = new SqlBuilder(distinctModel, 'public', tables, dialectOf('postgresql')).build(req(['ton', 'npt']))
+    assert.doesNotMatch(pg.sql, /actual_b/)
+    assert.match(pg.sql, /FROM actual_r GROUP BY GROUPING SETS/)
+    const ch = new SqlBuilder(model, 'db', tables, dialectOf('clickhouse')).build(req(['ton']))
+    assert.doesNotMatch(ch.sql, /actual_b/)
+  })
+})

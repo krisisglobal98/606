@@ -22,10 +22,10 @@ export class ApiError extends Error {
 }
 
 let getToken: () => string | null = () => null
-let onUnauthorized: () => void = () => {}
+let onUnauthorized: (e: ApiError) => void = () => {}
 
 /** Wired once by the auth store, so the client never imports app state directly. */
-export function configureApiClient(opts: { getToken: () => string | null; onUnauthorized: () => void }) {
+export function configureApiClient(opts: { getToken: () => string | null; onUnauthorized: (e: ApiError) => void }) {
   getToken = opts.getToken
   onUnauthorized = opts.onUnauthorized
 }
@@ -85,7 +85,7 @@ async function send<S extends z.ZodType>(path: string, opts: RequestOptions<S>):
     const e = parsed.success
       ? new ApiError(res.status, parsed.data.error.code, parsed.data.error.message, parsed.data.error.details)
       : new ApiError(res.status, 'HTTP_ERROR', tr('Permintaan gagal ({0}).', res.status))
-    if (res.status === 401 && !opts.public) onUnauthorized()
+    if (res.status === 401 && !opts.public) onUnauthorized(e)
     throw e
   }
 

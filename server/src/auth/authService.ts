@@ -4,6 +4,7 @@
  */
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import type pg from 'pg'
 import type { Config } from '../config/config.ts'
 import type { MetadataDb } from '../db/metadataDb.ts'
 import { AppError, unauthenticated } from '../http/errors.ts'
@@ -40,6 +41,27 @@ const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
 export const deviceInUseMessage = (holder: { name: string; username: string }) =>
   `Perangkat ini sedang dipakai oleh ${holder.name || holder.username} (${holder.username}). Keluarkan akun tersebut dari perangkat ini sebelum masuk dengan akun lain.`
 
+export const ACCOUNT_IN_USE_MESSAGE =
+  'Akun ini sedang dipakai di perangkat lain. Satu akun hanya dapat dipakai di satu perangkat. Keluarkan akun dari perangkat tersebut untuk masuk di sini.'
+const ACCOUNT_ALSO_ELSEWHERE = 'Akun Anda juga sedang dipakai di perangkat lain dan akan dikeluarkan dari sana.'
+const SESSION_ENDED_MESSAGE = {
+  account: 'Sesi Anda berakhir karena akun ini masuk di perangkat lain. Jika itu bukan Anda, masuk kembali lalu ganti password.',
+  device: 'Sesi Anda berakhir karena akun lain masuk di perangkat ini.',
+} as const
+/** How long a browser whose session was ended by a sign-in elsewhere is told why (hours). */
+const SESSION_END_KEEP_HOURS = 48
+
+/** Deletes sessions with `sql` (… RETURNING added here) and remembers why they ended; returns how many ended. */
+async function endSessions(client: pg.PoolClient, sql: string, values: unknown[], reason: 'account' | 'device') {
+  const r = await client.query<{ token_hash: string }>(`${sql} RETURNING token_hash`, values)
+  if (r.rows.length)
+    await client.query(
+      'INSERT INTO dor_session_end (token_hash, reason) SELECT unnest($1::text[]), $2 ON CONFLICT (token_hash) DO NOTHING',
+      [r.rows.map((x) => x.token_hash), reason],
+    )
+  return r.rows.length
+}
+
 export class AuthService {
   private readonly db: MetadataDb
   private readonly config: Config
@@ -72,11 +94,15 @@ export class AuthService {
   }
 
   /**
-   * Signs in. One device, one user: `device.ip` is the client address (clientIp(), trusted-proxy aware). While another
-   * user holds a valid session opened from that address, the sign-in is refused with DEVICE_IN_USE, checked only
-   * after the password is proven, so the holder's name is never shown to someone without valid credentials. With
-   * `takeOver` the holder's sessions from that address end (audited) and the sign-in goes ahead. The same user may
-   * sign in again from the address (another browser). An unknown address is not bound to a device.
+   * Signs in. One device, one user, and one user, one device: `device.ip` is the client address (clientIp(),
+   * trusted-proxy aware).
+   * - While another user holds a valid session opened from that address, the sign-in is refused with DEVICE_IN_USE.
+   * - While this user holds a valid session opened from another address (another laptop), it is refused with
+   *   ACCOUNT_IN_USE.
+   * Both are checked only after the password is proven, so nothing is shown to someone without valid credentials.
+   * With `takeOver` those sessions end (audited; their browsers are told why on their next request, see
+   * userForToken) and the sign-in goes ahead. The same user may sign in again from the same address (another
+   * browser of the device). An unknown address is not bound to a device.
    */
   async login(username: string, password: string, device: { ip?: string | null; takeOver?: boolean } = {}) {
     const { rows } = await this.db.query<User & { password_hash: string; active: boolean }>('SELECT id, username, name, role, password_hash, active FROM dor_user WHERE lower(username) = lower($1)', [username.trim()])
@@ -90,32 +116,45 @@ export class AuthService {
     const ip = device.ip && device.ip !== 'unknown' ? device.ip : null
     const token = randomBytes(32).toString('base64url')
     const expiresAt = new Date(Date.now() + this.config.auth.sessionHours * 3600e3)
-    // Check and session insert are one transaction under a per-address lock: two users signing in from one device
-    // at the same moment cannot both pass the check.
+    // Checks and session insert are one transaction under a per-user and a per-address lock (always taken in that
+    // order): two users signing in from one device, or one user from two devices, at the same moment cannot both pass.
     const client = await this.db.pool.connect()
     let broken: Error | undefined
     try {
       await client.query('BEGIN')
       if (ip) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.user|${u.id}`])
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.device|${ip}`])
         const held = await client.query<{ id: string; username: string; name: string }>(
           `SELECT DISTINCT u.id, u.username, u.name FROM dor_session s JOIN dor_user u ON u.id = s.user_id
             WHERE s.client_ip = $1 AND s.user_id <> $2 AND s.expires_at > now() AND u.active ORDER BY u.username`,
           [ip, u.id],
         )
+        // Sessions of this user on other devices (an address-less session counts as another device too).
+        const elsewhere = await client.query<{ n: number }>(
+          'SELECT count(*)::int AS n FROM dor_session WHERE user_id = $1 AND client_ip IS DISTINCT FROM $2 AND expires_at > now()',
+          [u.id, ip],
+        )
         const holder = held.rows[0]
-        if (holder && !device.takeOver) {
-          this.log.info({ username: u.username, holder: holder.username }, 'login refused: device in use')
-          throw new AppError(409, 'DEVICE_IN_USE', deviceInUseMessage(holder))
+        const otherDevices = elsewhere.rows[0]?.n ?? 0
+        if ((holder || otherDevices) && !device.takeOver) {
+          this.log.info({ username: u.username, holder: holder?.username, otherDevices }, holder ? 'login refused: device in use' : 'login refused: account in use')
+          if (holder) throw new AppError(409, 'DEVICE_IN_USE', deviceInUseMessage(holder) + (otherDevices ? ` ${ACCOUNT_ALSO_ELSEWHERE}` : ''))
+          throw new AppError(409, 'ACCOUNT_IN_USE', ACCOUNT_IN_USE_MESSAGE)
         }
         if (holder) {
-          const ended = await client.query('DELETE FROM dor_session WHERE client_ip = $1 AND user_id <> $2', [ip, u.id])
+          const ended = await endSessions(client, 'DELETE FROM dor_session WHERE client_ip = $1 AND user_id <> $2', [ip, u.id], 'device')
           await client.query('INSERT INTO dor_audit (user_id, action, detail) VALUES ($1, $2, $3)', [
             u.id,
             'auth.device_takeover',
-            JSON.stringify({ signedOut: held.rows.map((h) => h.id), sessionsEnded: ended.rowCount ?? 0 }),
+            JSON.stringify({ signedOut: held.rows.map((h) => h.id), sessionsEnded: ended }),
           ])
           this.log.info({ username: u.username, signedOut: held.rows.map((h) => h.username) }, 'device taken over')
+        }
+        if (otherDevices) {
+          const ended = await endSessions(client, 'DELETE FROM dor_session WHERE user_id = $1 AND client_ip IS DISTINCT FROM $2', [u.id, ip], 'account')
+          await client.query('INSERT INTO dor_audit (user_id, action, target, detail) VALUES ($1, $2, $1, $3)', [u.id, 'auth.account_takeover', JSON.stringify({ sessionsEnded: ended })])
+          this.log.info({ username: u.username, sessionsEnded: ended }, 'account moved to this device')
         }
       }
       await client.query('INSERT INTO dor_session (token_hash, user_id, expires_at, client_ip) VALUES ($1,$2,$3,$4)', [hashToken(token), u.id, expiresAt, ip])
@@ -128,6 +167,7 @@ export class AuthService {
       client.release(broken)
     }
     await this.db.query('DELETE FROM dor_session WHERE expires_at < now()')
+    await this.db.query(`DELETE FROM dor_session_end WHERE ended_at < now() - interval '${SESSION_END_KEEP_HOURS} hours'`)
     const user: User = { id: u.id, username: u.username, name: u.name, role: u.role }
     return { token, expiresAt: expiresAt.toISOString(), user }
   }
@@ -138,7 +178,16 @@ export class AuthService {
       `SELECT u.id, u.username, u.name, u.role FROM dor_session s JOIN dor_user u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active`,
       [hashToken(token)],
     )
-    if (!rows[0]) throw unauthenticated()
+    if (!rows[0]) {
+      // A session ended by a sign-in elsewhere says so, so the person knows why they are on the sign-in page.
+      const end = await this.db.query<{ reason: string }>(
+        `SELECT reason FROM dor_session_end WHERE token_hash = $1 AND ended_at > now() - interval '${SESSION_END_KEEP_HOURS} hours'`,
+        [hashToken(token)],
+      )
+      const reason = end.rows[0]?.reason
+      if (reason === 'account' || reason === 'device') throw new AppError(401, 'SESSION_TAKEN_OVER', SESSION_ENDED_MESSAGE[reason])
+      throw unauthenticated()
+    }
     return rows[0]
   }
 

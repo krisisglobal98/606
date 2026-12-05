@@ -22,7 +22,7 @@ export class SourceQueryService implements QueryEngine {
   async execute(q: EngineQuery, signal?: AbortSignal): Promise<EngineResult> {
     const c = this.src.get(q.connectionId)
     if (!c) throw badRequest('UNKNOWN_CONNECTION', 'Koneksi sumber tidak dikenal.')
-    const res = await this.src.run(c, q.sql, q.params, { kind: q.kind, timeoutMs: q.timeoutMs ?? this.config.limits.analyticsTimeoutMs, signal, datasetId: q.datasetId, userId: q.userId })
+    const res = await this.src.run(c, q.sql, q.params, { kind: q.kind, timeoutMs: q.timeoutMs ?? this.config.limits.analyticsTimeoutMs, signal, datasetId: q.datasetId, userId: q.userId, aggregate: q.aggregate })
     return { rows: res.rows, durationMs: res.durationMs }
   }
 }

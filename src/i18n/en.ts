@@ -1396,4 +1396,9 @@ export const en: Record<string, string> = {
   "Terakhir {0} · {1} baris · {2} detik · field: {3}": "Last {0} · {1} rows · {2} seconds · fields: {3}",
   // Query log kind
   "Bangun nilai filter": "Build filter values",
+  // Satu akun, satu perangkat
+  "Keluarkan dari perangkat lain dan masuk": "Sign out of the other device and sign in",
+  "Akun ini sedang dipakai di perangkat lain. Satu akun hanya dapat dipakai di satu perangkat. Keluarkan akun dari perangkat tersebut untuk masuk di sini.": "This account is in use on another device. An account can be used on one device only. Sign it out of that device to sign in here.",
+  "Sesi Anda berakhir karena akun ini masuk di perangkat lain. Jika itu bukan Anda, masuk kembali lalu ganti password.": "Your session ended because this account signed in on another device. If that was not you, sign in again and change your password.",
+  "Sesi Anda berakhir karena akun lain masuk di perangkat ini.": "Your session ended because another account signed in on this device.",
 }

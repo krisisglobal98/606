@@ -189,7 +189,7 @@ export class AnalyticsService {
 
     const cur: DateWindow = { id: 'cur', from: input.filter.dateFrom, to: input.filter.dateTo }
     const exec = (sql: string, params: unknown[], kind: string, timeoutMs?: number) =>
-      this.engine.execute({ connectionId: d.connectionId, sql, params, kind, datasetId: d.id, userId, timeoutMs }, signal)
+      this.engine.execute({ connectionId: d.connectionId, sql, params, kind, datasetId: d.id, userId, timeoutMs, aggregate: true }, signal)
 
     const n = dims.length
     const base = b.baseMeasures(measures.map((x) => x.id))

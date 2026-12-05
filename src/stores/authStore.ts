@@ -62,7 +62,13 @@ useAuthStore.subscribe((s, prev) => {
 export const isSessionValid = (s: Pick<AuthState, 'token' | 'expiresAt'>) =>
   !!s.token && !!s.expiresAt && new Date(s.expiresAt).getTime() > Date.now()
 
+/** Why this tab was signed out by the server (a sign-in on another device), shown once on the sign-in page. */
+export const SIGNED_OUT_REASON_KEY = 'dod.signedOutReason'
+
 configureApiClient({
   getToken: () => useAuthStore.getState().token,
-  onUnauthorized: () => useAuthStore.getState().clear(),
+  onUnauthorized: (e) => {
+    if (e.code === 'SESSION_TAKEN_OVER') sessionStorage.setItem(SIGNED_OUT_REASON_KEY, e.message)
+    useAuthStore.getState().clear()
+  },
 })

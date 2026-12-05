@@ -7,7 +7,7 @@ import { Button } from '@/components/common/Button'
 import { TextField } from '@/components/forms/TextField'
 import { env } from '@/config/env'
 import { ApiError } from '@/services/api/apiClient'
-import { isSessionValid, useAuthStore } from '@/stores/authStore'
+import { isSessionValid, SIGNED_OUT_REASON_KEY, useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
 import { LoginRequestSchema } from '@/types/contracts'
 import s from './LoginPage.module.css'
@@ -34,7 +34,15 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [deviceInUse, setDeviceInUse] = useState(false)
+  // Refusal that the person can resolve by signing the other session out: another user on this device, or this
+  // account on another device.
+  const [inUse, setInUse] = useState<'DEVICE_IN_USE' | 'ACCOUNT_IN_USE' | null>(null)
+  // Why the previous session ended (signed in elsewhere), read once.
+  const [signedOut] = useState(() => {
+    const r = sessionStorage.getItem(SIGNED_OUT_REASON_KEY)
+    sessionStorage.removeItem(SIGNED_OUT_REASON_KEY)
+    return r
+  })
 
   if (valid && !loading) return <Navigate to={allowedLanding(useAuthStore.getState().user, from ?? landing)} replace />
 
@@ -52,11 +60,11 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const user = await login(parsed.data)
-      setDeviceInUse(false)
+      setInUse(null)
       navigate(allowedLanding(user, from ?? landing), { replace: true })
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : tr('Tidak dapat masuk. Coba lagi.'))
-      setDeviceInUse(err instanceof ApiError && err.code === 'DEVICE_IN_USE')
+      setInUse(err instanceof ApiError && (err.code === 'DEVICE_IN_USE' || err.code === 'ACCOUNT_IN_USE') ? err.code : null)
       setLoading(false)
     }
   }
@@ -93,16 +101,23 @@ export default function LoginPage() {
             <p className="t-meta">{tr('Gunakan akun Anda untuk membuka laporan dan ruang analisis.')}</p>
           </div>
 
+          {signedOut && !formError && (
+            <div className={s.alert} role="status">
+              <AlertCircle size={16} aria-hidden />
+              <span>{signedOut}</span>
+            </div>
+          )}
           {formError && (
             <div className={s.alert} role="alert">
               <AlertCircle size={16} aria-hidden />
               <span>{formError}</span>
             </div>
           )}
-          {/* One device, one user: the other user is signed out of this device (every browser), then this one signs in. */}
-          {deviceInUse && (
+          {/* One device, one user (the other user is signed out of this device, every browser) and one user, one device
+              (this account is signed out of the other device); then this one signs in. */}
+          {inUse && (
             <Button type="button" variant="outline" block onClick={() => void submit(true)} disabled={loading}>
-              {tr('Keluarkan akun tersebut dan masuk')}
+              {inUse === 'DEVICE_IN_USE' ? tr('Keluarkan akun tersebut dan masuk') : tr('Keluarkan dari perangkat lain dan masuk')}
             </Button>
           )}
 
