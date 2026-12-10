@@ -37,12 +37,15 @@ async function onServer(sql: string) {
 }
 
 /** DOPIMS sessions: token → DOPIMS user and scope rows (ms_user_detail). Anything else is answered 401. */
-type PimsUser = { userid: string; username: string; fullname: string; is_active: boolean; access: Record<string, unknown>[] }
+type PimsUser = { userid: string; username: string; fullname: string; is_active: boolean; access: Record<string, unknown>[]; expires_at?: string }
+/** The DOPIMS session of tok-dina ends in two hours (ValidateSession expires_at, ISO 8601 UTC without fractions). */
+const DINA_ENDS = new Date(Date.now() + 2 * 3600e3).toISOString().replace(/\.\d+Z$/, 'Z')
 const pimsSessions = new Map<string, PimsUser>([
   ['tok-budi', { userid: '9000000000000000001', username: 'budi', fullname: 'Budi Santoso', is_active: true, access: [{ groupcode: ID.FRG, company: ID.SAM, businessunit: ID.SAM1, division_code: ID.DIV01 }, { company: ID.CLP }] }],
   ['tok-sari', { userid: '9000000000000000002', username: 'sari', fullname: 'Sari', is_active: true, access: [{ groupcode: ID.FAP, regioncode: 'ALL' }] }],
   ['tok-rina', { userid: '9000000000000000004', username: 'Rina', fullname: 'Rina', is_active: true, access: [{ company: ID.SAM }] }],
   ['tok-bad', { userid: '9000000000000000005', username: 'nama dengan spasi', fullname: 'Bad', is_active: true, access: [] }],
+  ['tok-dina', { userid: '9000000000000000006', username: 'dina', fullname: 'Dina', is_active: true, access: [{ company: ID.SAM }], expires_at: DINA_ENDS }],
   ['tok-off', { userid: '9000000000000000003', username: 'off', fullname: 'Off', is_active: true, access: [] }],
 ])
 const fakePims: Fetch = async (_url, init) => {
@@ -237,6 +240,30 @@ describe('sign-in from DOPIMS on a temporary database', { skip }, () => {
     const r = await redeem(t2, '198.51.100.33')
     assert.deepEqual([r.status, r.body.error.code], [403, 'DOD_ACCOUNT_INACTIVE'])
     await k.db.query('UPDATE dor_user SET active = true WHERE id = $1', [budi])
+  })
+
+  test('a session opened from DOPIMS ends no later than the DOPIMS session; one that would end within a minute is refused', async () => {
+    const t = await ticket('tok-dina')
+    assert.equal(t.status, 200, JSON.stringify(t.body))
+    const s = await redeem(ticketOf(t.body.redirect_url), '198.51.100.34')
+    assert.equal(s.status, 200, JSON.stringify(s.body))
+    assert.equal(s.body.expiresAt, new Date(DINA_ENDS).toISOString())
+    const stored = await k.db.query<{ expires_at: Date }>('SELECT s.expires_at FROM dor_session s JOIN dor_user u ON u.id = s.user_id WHERE u.username = $1', ['dina'])
+    assert.deepEqual(stored.rows.map((r) => r.expires_at.toISOString()), [new Date(DINA_ENDS).toISOString()])
+    await json('POST', '/api/auth/logout', { token: s.body.token })
+
+    // Without expires_at (budi) the DOD default applies.
+    const b = await redeem(ticketOf((await ticket('tok-budi')).body.redirect_url), '198.51.100.35')
+    assert.equal(b.status, 200, JSON.stringify(b.body))
+    assert.ok(Date.parse(b.body.expiresAt) - Date.now() > 3 * 3600e3, b.body.expiresAt)
+    await json('POST', '/api/auth/logout', { token: b.body.token })
+
+    // The DOPIMS session runs out between ticket and redeem: no session, the ticket stays unspent.
+    const late = ticketOf((await ticket('tok-dina')).body.redirect_url)
+    await k.db.query("UPDATE dor_sso_ticket SET session_expires_at = now() + interval '30 seconds' WHERE used_at IS NULL")
+    const r = await redeem(late, '198.51.100.34')
+    assert.deepEqual([r.status, r.body.error.code, r.body.error.details?.returnUrl], [401, 'PIMS_TOKEN_INVALID', SELECTOR])
+    assert.match(r.body.error.message, /Sesi DOPIMS Anda sudah berakhir/)
   })
 
   test('spent and expired tickets are cleared when new ones are issued', async () => {

@@ -10,6 +10,7 @@ import type { MetadataDb } from '../db/metadataDb.ts'
 import { AppError, unauthenticated } from '../http/errors.ts'
 import { rollback } from '../db/connection.ts'
 import type { Logger } from '../log/logger.ts'
+import { PIMS_SESSION_OVER, SESSION_END_MARGIN_MS } from './pimsSso.ts'
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>
 
@@ -139,7 +140,7 @@ export class AuthService {
    */
   async issueSsoTicket(
     identity: SsoIdentity,
-    opts: { returnUrl: string | null; ttlMs: number; defaultRole: Role },
+    opts: { returnUrl: string | null; ttlMs: number; defaultRole: Role; sessionExpiresAt?: Date | null },
     sync: (client: pg.PoolClient, userId: string) => Promise<Record<string, unknown>>,
   ) {
     const ticket = randomBytes(32).toString('base64url')
@@ -166,8 +167,8 @@ export class AuthService {
       const synced = await sync(client, u.id)
       await client.query('DELETE FROM dor_sso_ticket WHERE expires_at < now() OR used_at IS NOT NULL')
       await client.query(
-        `INSERT INTO dor_sso_ticket (ticket_hash, user_id, issuer, subject, return_url, expires_at) VALUES ($1,$2,$3,$4,$5, now() + $6 * interval '1 millisecond')`,
-        [hashToken(ticket), u.id, identity.issuer, identity.subject, opts.returnUrl, opts.ttlMs],
+        `INSERT INTO dor_sso_ticket (ticket_hash, user_id, issuer, subject, return_url, expires_at, session_expires_at) VALUES ($1,$2,$3,$4,$5, now() + $6 * interval '1 millisecond', $7)`,
+        [hashToken(ticket), u.id, identity.issuer, identity.subject, opts.returnUrl, opts.ttlMs, opts.sessionExpiresAt ?? null],
       )
       await client.query('INSERT INTO dor_audit (user_id, action, target, detail) VALUES ($1, $2, $1, $3)', [u.id, 'auth.sso_ticket', JSON.stringify({ issuer: identity.issuer, subject: identity.subject, created })])
       await client.query('COMMIT')
@@ -215,20 +216,24 @@ export class AuthService {
     let returnUrl: string | null = null
     try {
       const r = await this.openSession(device, async (client) => {
-        const t = await client.query<{ user_id: string; issuer: string; subject: string; return_url: string | null }>(
-          'SELECT user_id, issuer, subject, return_url FROM dor_sso_ticket WHERE ticket_hash = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE',
+        const t = await client.query<{ user_id: string; issuer: string; subject: string; return_url: string | null; session_expires_at: Date | null }>(
+          'SELECT user_id, issuer, subject, return_url, session_expires_at FROM dor_sso_ticket WHERE ticket_hash = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE',
           [hashToken(ticket)],
         )
         const row = t.rows[0]
         if (!row) throw invalid()
         returnUrl = row.return_url
+        // The DOPIMS session must still have time left: a DOD session that would end at once is not opened.
+        if (row.session_expires_at && row.session_expires_at.getTime() - Date.now() < SESSION_END_MARGIN_MS) {
+          throw new AppError(401, 'PIMS_TOKEN_INVALID', PIMS_SESSION_OVER)
+        }
         // The account must still be active and still linked to the identity the ticket was issued for.
         const u = await client.query<User>(
           'SELECT id, username, name, role FROM dor_user WHERE id = $1 AND active AND identity_issuer = $2 AND external_subject = $3',
           [row.user_id, row.issuer, row.subject],
         )
         if (!u.rows[0]) throw new AppError(403, 'DOD_ACCOUNT_INACTIVE', 'Akun DOD Anda sedang tidak aktif atau tidak lagi terhubung dengan akun DOPIMS. Hubungi admin DOD.')
-        return { user: u.rows[0], detail: { via: 'dopims', subject: row.subject } }
+        return { user: u.rows[0], detail: { via: 'dopims', subject: row.subject }, endsBy: row.session_expires_at }
       }, async (client) => {
         await client.query('UPDATE dor_sso_ticket SET used_at = now() WHERE ticket_hash = $1', [hashToken(ticket)])
       })
@@ -247,12 +252,12 @@ export class AuthService {
    */
   private async openSession(
     device: Device,
-    resolve: (client: pg.PoolClient) => Promise<{ user: User; detail?: Record<string, unknown> }>,
+    resolve: (client: pg.PoolClient) => Promise<{ user: User; detail?: Record<string, unknown>; endsBy?: Date | null }>,
     beforeCommit?: (client: pg.PoolClient) => Promise<void>,
   ) {
     const ip = device.ip && device.ip !== 'unknown' ? device.ip : null
     const token = randomBytes(32).toString('base64url')
-    const expiresAt = new Date(Date.now() + this.config.auth.sessionHours * 3600e3)
+    let expiresAt = new Date(Date.now() + this.config.auth.sessionHours * 3600e3)
     // Checks and session insert are one transaction under a per-user and a per-address lock (always taken in that
     // order): two users signing in from one device, or one user from two devices, at the same moment cannot both pass.
     const client = await this.db.pool.connect()
@@ -262,6 +267,8 @@ export class AuthService {
       await client.query('BEGIN')
       const resolved = await resolve(client)
       u = resolved.user
+      // A session opened from DOPIMS ends no later than the DOPIMS session it came from.
+      if (resolved.endsBy && resolved.endsBy < expiresAt) expiresAt = resolved.endsBy
       if (ip) {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.user|${u.id}`])
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.device|${ip}`])

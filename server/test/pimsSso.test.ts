@@ -48,10 +48,11 @@ function pims(answer: { status: number; body?: unknown } | Error) {
 }
 
 function tickets(fail?: AppError) {
-  const issued: { identity: SsoIdentity; opts: { returnUrl: string | null; ttlMs: number; defaultRole: string } }[] = []
+  type Opts = { returnUrl: string | null; ttlMs: number; defaultRole: string; sessionExpiresAt: Date | null }
+  const issued: { identity: SsoIdentity; opts: Opts }[] = []
   return {
     issued,
-    async issueSsoTicket(identity: SsoIdentity, opts: { returnUrl: string | null; ttlMs: number; defaultRole: 'viewer' | 'analyst' | 'publisher' }, sync: (c: never, userId: string) => Promise<unknown>) {
+    async issueSsoTicket(identity: SsoIdentity, opts: Opts, sync: (c: never, userId: string) => Promise<unknown>) {
       if (fail) throw fail
       issued.push({ identity, opts })
       await sync(undefined as never, 'u1')
@@ -130,7 +131,7 @@ describe('DOPIMS sign-in, step 1 (ticket)', () => {
     const r = await s.issue({ ...client, body: { company_id: '99', return_url: 'http://pims.test:8140/Home/Selector' } })
     assert.deepEqual(r, { redirect_url: `http://dod.test:8100/sso/pims?ticket=${'T'.repeat(43)}`, expires_in: 120 })
     assert.deepEqual(p.calls, [{ url: ENV.DOD_SSO_PIMS_VALIDATE_URL, auth: `Bearer ${PIMS_TOKEN}` }])
-    assert.deepEqual(t.issued, [{ identity: { issuer: 'dopims', subject: '1234567890123456789', username: 'budi.pims', name: 'Budi P' }, opts: { returnUrl: 'http://pims.test:8140/Home/Selector', ttlMs: 120_000, defaultRole: 'viewer' } }])
+    assert.deepEqual(t.issued, [{ identity: { issuer: 'dopims', subject: '1234567890123456789', username: 'budi.pims', name: 'Budi P' }, opts: { returnUrl: 'http://pims.test:8140/Home/Selector', ttlMs: 120_000, defaultRole: 'viewer', sessionExpiresAt: null } }])
     assert.deepEqual(sc.seen.map((x) => (x.stored as { orgId: string }[]).map((a) => a.orgId)), [['99']])
     assert.deepEqual(sc.seen[0]!.meta, { rows: 1, skipped: [] })
   })
@@ -162,6 +163,29 @@ describe('DOPIMS sign-in, step 1 (ticket)', () => {
       const { s, t } = sso(a as Parameters<typeof pims>[0])
       assert.equal(await code(s.issue(client)), '502 PIMS_UNAVAILABLE', JSON.stringify(a))
       assert.equal(t.issued.length, 0)
+    }
+  })
+
+  test('the DOPIMS session end (ValidateSession expires_at) goes with the ticket; missing or unreadable: none, with a warning', async () => {
+    const at = new Date(Date.now() + 3600e3).toISOString().replace(/\.\d+Z$/, 'Z')
+    const flat = (expires_at?: unknown) => ({ status: 200, body: { ...ok.body.data, ...(expires_at === undefined ? {} : { expires_at }) } })
+    const a = sso(flat(at))
+    await a.s.issue(client)
+    assert.equal(a.t.issued[0]!.opts.sessionExpiresAt?.toISOString(), new Date(at).toISOString())
+    for (const v of [undefined, null, 'besok', '2026-12-10 10:00:00', '1765360800']) {
+      const b = sso(flat(v))
+      await b.s.issue(client)
+      assert.equal(b.t.issued[0]!.opts.sessionExpiresAt, null, String(v))
+      assert.match(b.m.text(), /expires_at/, String(v))
+    }
+  })
+
+  test('a DOPIMS session that is over or ends within a minute gets no ticket', async () => {
+    for (const ms of [-3600e3, 0, 30_000]) {
+      const at = new Date(Date.now() + ms).toISOString()
+      const r = sso({ status: 200, body: { ...ok.body.data, expires_at: at } })
+      assert.equal(await code(r.s.issue(client)), '401 PIMS_TOKEN_INVALID', String(ms))
+      assert.equal(r.t.issued.length, 0)
     }
   })
 

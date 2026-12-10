@@ -19,7 +19,7 @@ DOPIMS Web ── POST /api/sso/pims/ticket ────────────
               Authorization: Bearer <token DOPIMS user>
               { company_id, businessunit_id, return_url }
 DOD API ── GET ValidateSession (Bearer yang sama) ─▶ DOPIMS Pengaturan
-          ◀── { userid, username, fullname, is_active, access: [baris ms_user_detail], … } atau 401
+          ◀── { userid, username, fullname, is_active, expires_at, access: [baris ms_user_detail], … } atau 401
 DOD API (satu transaksi): cari dor_user dengan identity_issuer = 'dopims' AND external_subject = userid,
           buat bila belum ada; ganti akses datanya dari `access`; terbitkan tiket
           ◀── { redirect_url: "<DOD>/sso/pims?ticket=…", expires_in }   (atau { code, message })
@@ -31,6 +31,11 @@ DOD API: tiket dipakai, sesi DOD biasa dibuat (aturan satu perangkat berlaku) �
 - **DOD tidak pernah memegang kunci tanda tangan JWT DOPIMS.** Token DOPIMS hanya diteruskan sekali ke `ValidateSession` lalu dibuang.
 - Token DOPIMS, tiket, dan client secret **tidak pernah dicatat di log**.
 - **Tiket:** 32 byte acak. Di database hanya disimpan hash SHA-256-nya (`dor_sso_ticket`, migrasi 026). Tiket hanya bisa dipakai sekali dan berlaku `DOD_SSO_PIMS_TICKET_SECONDS` (bawaan 120 detik).
+- **Umur sesi (keputusan owner 10 Des):** sesi DOD yang dibuka dari DOPIMS berakhir paling lambat bersama sesi DOPIMS-nya.
+  - `expires_at` dari `ValidateSession` (klaim `exp` JWT DOPIMS, ISO 8601 UTC, mis. `2026-12-10T10:00:00Z`) disimpan bersama tiket (`dor_sso_ticket.session_expires_at`, migrasi 027).
+  - Umur sesi = min(sekarang + `DOD_SESSION_HOURS`, `expires_at`). Dengan begitu perubahan cakupan di DOPIMS berlaku paling lambat saat sesi DOPIMS berakhir.
+  - Sesi DOPIMS yang tinggal kurang dari 1 menit ditolak dengan `PIMS_TOKEN_INVALID`, baik saat tiket diterbitkan maupun saat tiket ditebus.
+  - `expires_at` yang tidak dikirim atau tidak terbaca: dipakai `DOD_SESSION_HOURS`, dan peringatan dicatat di log server.
 - **Aturan satu perangkat:** kalau perangkat sedang dipakai akun lain (`DEVICE_IN_USE`), atau akun ini sedang terbuka di perangkat lain (`ACCOUNT_IN_USE`), tiket **belum** terpakai. User masih bisa memilih *Keluarkan akun tersebut dan masuk* selama tiket berlaku.
 - **Jalan keluar:** setiap penolakan di `/sso/pims` menampilkan penyebabnya, tombol **Kembali ke DOPIMS** (bila DOPIMS mengirim `return_url` dari origin yang diizinkan), dan **Masuk dengan akun DOD**. Sesi yang dibuka dari DOPIMS juga punya menu **Kembali ke DOPIMS** di menu user.
 - **Audit:** `user.provision` saat akun dibuat, `access.assignments.sync` (sebelum/sesudah, baris yang ditolak) setiap sinkron, `auth.sso_ticket` saat tiket diterbitkan, dan `auth.login` dengan `detail.via = "dopims"` saat sesi dibuka.
@@ -93,7 +98,7 @@ Setiap baris menjadi satu assignment DOD pada **level terdalam** yang diisi (`se
 
 **Sinkron.** Akses diganti seluruhnya setiap kali user masuk dari DOPIMS, dalam satu transaksi bersama tiket. Perubahan di DOPIMS berlaku di DOD pada kali masuk berikutnya. Akses akun DOPIMS tidak bisa diubah di DOD (`409 ACCESS_FROM_DOPIMS`), dan halaman pengguna menampilkannya hanya-baca. Master organisasi harus terjangkau saat masuk; kalau tidak, masuk ditolak `503` (tidak pernah memberi cakupan yang lebih lebar atau basi).
 
-**Belum dipetakan:** `idso` (cakupan struktur organisasi DOPIMS) tidak dikirim dan tidak dipakai. User DOPIMS yang aksesnya ditentukan `idso` mendapat akses dari baris `ms_user_detail`-nya saja.
+**`idso`:** DOPIMS sendiri yang menguraikan `idso` (struktur SO). Untuk user `idso`, `access` berisi satu baris per BU (company + businessunit) yang sama dengan `companySO` di GetProfile DOPIMS. Untuk user lain, `access` berisi baris `ms_user_detail` mentah, tanpa baris yang semua isiannya null. DOD tidak pernah memakai company/businessunit dari header.
 
 ## Kode penolakan
 
@@ -101,7 +106,7 @@ Setiap baris menjadi satu assignment DOD pada **level terdalam** yang diisi (`se
 |---|---|---|---|
 | ticket | 503 | `SSO_DISABLED` | Fitur belum diaktifkan |
 | ticket | 401 | `CLIENT_UNAUTHORIZED` | Client id/secret DOPIMS tidak cocok |
-| ticket | 401 | `PIMS_TOKEN_INVALID` | Token DOPIMS tidak ada, kedaluwarsa, sudah logout atau di-kick (ValidateSession 401/403) |
+| ticket | 401 | `PIMS_TOKEN_INVALID` | Token DOPIMS tidak ada, kedaluwarsa, sudah logout atau di-kick (ValidateSession 401/403), atau `expires_at` tinggal kurang dari 1 menit |
 | ticket | 403 | `PIMS_ACCOUNT_INACTIVE` | `is_active` DOPIMS bukan `true` |
 | ticket | 403 | `DOD_ACCOUNT_INACTIVE` | Akun DOD dinonaktifkan admin DOD |
 | ticket | 409 | `PIMS_USERNAME_TAKEN` | Username DOPIMS sudah dipakai akun DOD lain (username tidak pernah diubah) |
@@ -109,6 +114,7 @@ Setiap baris menjadi satu assignment DOD pada **level terdalam** yang diisi (`se
 | ticket | 503 | `ORG_MASTER_UNAVAILABLE` | Master organisasi PIMS tidak terjangkau, akses tidak bisa disinkron |
 | ticket | 502 | `PIMS_UNAVAILABLE` | ValidateSession tidak terjangkau, lambat, atau jawabannya tidak dikenali, termasuk tanpa `access` (rinciannya hanya di log server) |
 | redeem | 400 | `SSO_TICKET_INVALID` | Tiket kedaluwarsa, sudah dipakai, atau tidak dikenal |
+| redeem | 401 | `PIMS_TOKEN_INVALID` | Sesi DOPIMS tinggal kurang dari 1 menit saat tiket ditebus |
 | redeem | 403 | `DOD_ACCOUNT_INACTIVE` | Akun dinonaktifkan setelah tiket terbit |
 | redeem | 409 | `DEVICE_IN_USE` / `ACCOUNT_IN_USE` | Aturan satu perangkat; tiket masih bisa dipakai dengan `takeOver` |
 | redeem | 429 | `TOO_MANY_ATTEMPTS` | Throttle login per alamat (tiket gagal dihitung seperti login gagal) |
@@ -119,5 +125,5 @@ Endpoint tiket menjawab `{ code, message }` (format yang disepakati dengan tim D
 
 - `server/test/pimsSso.test.ts`: konfigurasi, cek client, jawaban ValidateSession (fetch tiruan), format jawaban, dan memastikan log bersih dari token, tiket, dan secret.
 - `server/test/pimsScope.test.ts`: pemetaan baris DOPIMS ke assignment, termasuk baris yang ditolak.
-- `server/test/sso.integration.test.ts`: alur lengkap di database PostgreSQL sementara (`DOD_TEST_PG_HOST`). Mencakup akun otomatis, sinkron akses setiap masuk, username bentrok, akses hanya-baca, masuk bersamaan, tiket sekali pakai dan kedaluwarsa, akun nonaktif, penolakan perangkat lalu `takeOver`, dan pembersihan tiket.
+- `server/test/sso.integration.test.ts`: alur lengkap di database PostgreSQL sementara (`DOD_TEST_PG_HOST`). Mencakup akun otomatis, sinkron akses setiap masuk, username bentrok, akses hanya-baca, masuk bersamaan, tiket sekali pakai dan kedaluwarsa, umur sesi mengikuti `expires_at` DOPIMS, akun nonaktif, penolakan perangkat lalu `takeOver`, dan pembersihan tiket.
 - Uji bersama dengan DOPIMS dijalankan di DOD port 8100 (keputusan pemilik 10 Des 2026).

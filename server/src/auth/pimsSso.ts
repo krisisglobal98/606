@@ -27,6 +27,10 @@ export const PIMS_ISSUER = 'dopims'
 /** A DOPIMS user id: numeric (snowflake) in practice; letters, digits, - and _ accepted. */
 export const PIMS_SUBJECT = /^[A-Za-z0-9_-]{1,64}$/
 
+/** A DOPIMS session with less than this left is treated as over: the DOD session would end at once. */
+export const SESSION_END_MARGIN_MS = 60_000
+export const PIMS_SESSION_OVER = 'Sesi DOPIMS Anda sudah berakhir, masuk lagi di DOPIMS.'
+
 export const TicketBody = z
   .object({
     company_id: z.union([z.string(), z.number()]).nullish(),
@@ -42,6 +46,8 @@ const PimsSession = z.object({
   username: z.string().nullish(),
   fullname: z.string().nullish(),
   is_active: z.boolean().nullish(),
+  /** When the DOPIMS session ends (JWT exp, ISO 8601 UTC): the DOD session opened from it ends no later. */
+  expires_at: z.string().max(64).nullish(),
   /** The person's ms_user_detail rows (the DOPIMS scope); required: without it DOD cannot know what to show. */
   access: z.array(z.unknown()).max(500).nullish(),
 })
@@ -51,7 +57,7 @@ export type Fetch = (url: string, init: { method: string; headers: Record<string
 interface TicketIssuer {
   issueSsoTicket(
     identity: SsoIdentity,
-    opts: { returnUrl: string | null; ttlMs: number; defaultRole: Role },
+    opts: { returnUrl: string | null; ttlMs: number; defaultRole: Role; sessionExpiresAt: Date | null },
     sync: (client: pg.PoolClient, userId: string) => Promise<Record<string, unknown>>,
   ): Promise<{ ticket: string; username: string; created: boolean }>
 }
@@ -116,7 +122,7 @@ export class PimsSso {
     try {
       const identity: SsoIdentity = { issuer: PIMS_ISSUER, subject, username: person.username, name: person.name }
       const meta = { rows: person.access.length, skipped: mapped.skipped }
-      const { ticket, username, created } = await this.tickets.issueSsoTicket(identity, { returnUrl, ttlMs: cfg.ticketMs, defaultRole: cfg.defaultRole }, (c, userId) =>
+      const { ticket, username, created } = await this.tickets.issueSsoTicket(identity, { returnUrl, ttlMs: cfg.ticketMs, defaultRole: cfg.defaultRole, sessionExpiresAt: person.sessionExpiresAt }, (c, userId) =>
         this.scope.replaceFromPims(c, userId, mapped.assignments, meta))
       if (mapped.skipped.length) this.log.warn({ pimsUser: subject, skipped: mapped.skipped.map((s) => ({ row: s.row, code: s.code })) }, 'sso: DOPIMS scope rows that grant nothing in DOD')
       this.log.info({ pimsUser: subject, username, created, assignments: mapped.assignments.length, ms: Date.now() - started }, 'sso ticket issued')
@@ -128,7 +134,7 @@ export class PimsSso {
   }
 
   /** Asks DOPIMS whether the token's session is active; returns the DOPIMS user and their scope rows. */
-  private async validate(cfg: NonNullable<Config['ssoPims']>, token: string): Promise<{ subject: string; username: string | null; name: string | null; access: PimsScopeRow[] }> {
+  private async validate(cfg: NonNullable<Config['ssoPims']>, token: string): Promise<{ subject: string; username: string | null; name: string | null; access: PimsScopeRow[]; sessionExpiresAt: Date | null }> {
     const unavailable = (diagnostic: string) =>
       new AppError(502, 'PIMS_UNAVAILABLE', 'DOD tidak dapat memeriksa sesi DOPIMS Anda saat ini. Coba beberapa saat lagi.', diagnostic)
     let res: Awaited<ReturnType<Fetch>>
@@ -163,6 +169,24 @@ export class PimsSso {
       if (!r.success) throw unavailable('ValidateSession: an access row has an unexpected shape')
       access.push(r.data)
     }
-    return { subject, username: s.data.username ?? null, name: s.data.fullname ?? null, access }
+    return { subject, username: s.data.username ?? null, name: s.data.fullname ?? null, access, sessionExpiresAt: this.sessionEnd(s.data.expires_at, subject) }
+  }
+
+  /**
+   * The end of the DOPIMS session. Missing or unreadable: null (the DOD default session length applies, with a
+   * warning). Already over or within SESSION_END_MARGIN_MS: refused, the person must sign in at DOPIMS again.
+   */
+  private sessionEnd(value: string | null | undefined, subject: string): Date | null {
+    if (!value) {
+      this.log.warn({ pimsUser: subject }, 'sso: ValidateSession sent no expires_at, DOD default session length used')
+      return null
+    }
+    const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(value) ? new Date(value) : null
+    if (!at || Number.isNaN(at.getTime())) {
+      this.log.warn({ pimsUser: subject }, 'sso: ValidateSession expires_at unreadable, DOD default session length used')
+      return null
+    }
+    if (at.getTime() - Date.now() < SESSION_END_MARGIN_MS) throw new AppError(401, 'PIMS_TOKEN_INVALID', PIMS_SESSION_OVER)
+    return at
   }
 }
