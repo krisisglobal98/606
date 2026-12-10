@@ -18,7 +18,7 @@ import { DrillTable } from './DrillTable'
 import s from './DopimsReportsPage.module.css'
 import { tr } from '@/i18n'
 
-const PAGE = 5000
+const PAGE = 10000
 const isNum = (c: DopimsColumn) => c.type === 'int' || c.type === 'num'
 
 /**

@@ -25,7 +25,7 @@ export const RunSchema = z
     dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     afdeling: z.string().regex(/^\d{1,20}$/).optional(),
     page: z.number().int().min(1).max(100_000).optional(),
-    pageSize: z.number().int().min(1).max(5000).optional(),
+    pageSize: z.number().int().min(1).max(10000).optional(),
   })
   .strict()
 

@@ -38,7 +38,7 @@ func (LHP) Needs() []Need {
 		{"FieldOperation", "trx_harvest", []string{"id", "transdate", "businessunitdivision_id", "block_id", "employee_workinfo_id", "tph_no", "tbs_total", "brondolan_kg", "is_dirty", "is_neatly_stacked", "is_deleted"}},
 		{"FieldOperation", "trx_harvest_quality", []string{"harvest_id", "fruitquality_id", "qty", "is_deleted"}},
 		{"FieldOperation", "trx_bjr_monthly", []string{"businessunit_id", "block_id", "period", "kg_bjr", "is_deleted"}},
-		{"FieldOperation", "trx_blockactivity", []string{"transdate", "businessunitdivision_id", "block_id", "modul_name", "hectare", "is_deleted"}},
+		{"FieldOperation", "trx_blockactivity", []string{"transdate", "businessunitdivision_id", "block_id", "modul_name", "hectare", "qty", "is_deleted"}},
 	}
 }
 
@@ -63,14 +63,14 @@ blk AS (
   FROM (SELECT q.harvest_id, q.fruitquality_id::text AS fid, q.qty FROM q) x JOIN h ON h.id = x.harvest_id
   GROUP BY 1, 2, 3
 ), ba AS (
-  SELECT b.transdate AS tgl, b.block_id, sum(b.hectare) AS ha
+  SELECT b.transdate AS tgl, b.block_id, sum(b.hectare) AS ha, sum(b.qty) AS kg_bkm
   FROM "FieldOperation".trx_blockactivity b
   WHERE b.is_deleted = false AND b.businessunitdivision_id = ANY($1::bigint[]) AND b.modul_name = 'PANEN'
     AND b.transdate >= $2::date AND b.transdate < $3::date
   GROUP BY 1, 2
 )
 SELECT to_char(blk.tgl, 'YYYY-MM-DD'), blk.budiv, blk.block_id, blk.tiket, blk.pemanen, blk.tph, blk.jjg::bigint, blk.brd::float8,
-       blk.tph_kotor, blk.tph_tidak_rapi, blk.tiket_grading, blk.jjg_grading::bigint, ba.ha::float8, COALESCE(m.mutu, '{}'::jsonb)::text,
+       blk.tph_kotor, blk.tph_tidak_rapi, blk.tiket_grading, blk.jjg_grading::bigint, ba.ha::float8, ba.kg_bkm::float8, COALESCE(m.mutu, '{}'::jsonb)::text,
        bj.kg_bjr::float8, bj.period
 FROM blk
 LEFT JOIN ba ON ba.tgl = blk.tgl AND ba.block_id = blk.block_id
@@ -97,6 +97,7 @@ type lhpRow struct {
 	kotor, tidakRapi, tiketGrad int64
 	jjgGrad                     int64
 	ha                          *float64
+	kgBKM                       *float64
 	mutu                        map[int64]float64
 	bjr                         *float64
 	period                      *int32
@@ -118,7 +119,7 @@ func (r LHP) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Resu
 	for rows.Next() {
 		var x lhpRow
 		var mutu string
-		if err := rows.Scan(&x.tgl, &x.budiv, &x.block, &x.tiket, &x.pemanen, &x.tph, &x.jjg, &x.brd, &x.kotor, &x.tidakRapi, &x.tiketGrad, &x.jjgGrad, &x.ha, &mutu, &x.bjr, &x.period); err != nil {
+		if err := rows.Scan(&x.tgl, &x.budiv, &x.block, &x.tiket, &x.pemanen, &x.tph, &x.jjg, &x.brd, &x.kotor, &x.tidakRapi, &x.tiketGrad, &x.jjgGrad, &x.ha, &x.kgBKM, &mutu, &x.bjr, &x.period); err != nil {
 			return nil, err
 		}
 		var m map[string]float64
@@ -155,10 +156,10 @@ func (r LHP) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Resu
 
 // lhpAcc adds up one group (afdeling or total) so every ratio is computed from sums.
 type lhpAcc struct {
-	tiket, tph, jjg, kotor, tidakRapi, jjgGrad, jjgBJR int64
-	brd, kg, ha, pokokPanen, haForAKP, jjgForAKP       float64
-	mutu                                               map[int64]float64
-	hk                                                 map[string]bool
+	tiket, tph, jjg, kotor, tidakRapi, jjgGrad, jjgBJR  int64
+	brd, kg, ha, pokokPanen, haForAKP, jjgForAKP, kgBKM float64
+	mutu                                                map[int64]float64
+	hk                                                  map[string]bool
 }
 
 func newLHPAcc() *lhpAcc { return &lhpAcc{mutu: map[int64]float64{}, hk: map[string]bool{}} }
@@ -210,7 +211,8 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		{ID: "janjang", Label: "Janjang", Type: "int", Unit: "jjg", Sum: true},
 		{ID: "bjr", Label: "BJR", Type: "num", Unit: "kg/jjg", Decimals: 2, Num: "kg_estimasi", Den: "_jjg_bjr", Scale: 1},
 		{ID: "kg_estimasi", Label: "Kg Estimasi", Type: "num", Unit: "kg", Decimals: 0, Sum: true},
-		{ID: "akp_pct", Label: "AKP", Type: "num", Unit: "%", Decimals: 1, Num: "_jjg_akp", Den: "_pokok_panen", Scale: 100},
+		{ID: "kg_bkm", Label: "Kg BKM", Type: "num", Unit: "kg", Decimals: 0, Sum: true},
+		{ID: "akp_pct", Label: "AKP Realisasi", Type: "num", Unit: "%", Decimals: 1, Num: "_jjg_akp", Den: "_pokok_panen", Scale: 100},
 		{ID: "kg_per_ha", Label: "Yield", Type: "num", Unit: "kg/ha", Decimals: 0, Num: "kg_estimasi", Den: "luas_panen_ha", Scale: 1},
 		{ID: "kg_per_hk", Label: "Output", Type: "num", Unit: "kg/HK", Decimals: 0, Num: "kg_estimasi", Den: "hk", Scale: 1},
 		{ID: "jjg_per_hk", Label: "Output", Type: "num", Unit: "jjg/HK", Decimals: 1, Num: "janjang", Den: "hk", Scale: 1},
@@ -218,6 +220,7 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		{ID: "brondolan_kg", Label: "Brondolan", Type: "num", Unit: "kg", Decimals: 1, Sum: true},
 		{ID: "brondolan_pct", Label: "Brondolan", Type: "num", Unit: "% kg", Decimals: 1, Num: "brondolan_kg", Den: "kg_estimasi", Scale: 100},
 		{ID: "jjg_grading", Label: "Janjang Digrading", Type: "int", Sum: true},
+		{ID: "cakupan_grading_pct", Label: "Cakupan Grading", Type: "num", Unit: "% jjg", Decimals: 1, Num: "jjg_grading", Den: "janjang", Scale: 100},
 	}
 	for _, f := range fruit {
 		cols = append(cols, Column{ID: mutuID(f), Label: f.Name, Type: "num", Unit: "%", Decimals: 1, Num: "_mutu_" + strconv.FormatInt(f.ID, 10), Den: "jjg_grading", Scale: 100})
@@ -231,7 +234,7 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		byID[c.ID] = c
 	}
 	summary := []Column{byID["luas_panen_ha"], byID["hk"], byID["janjang"], byID["kg_estimasi"], byID["kg_per_hk"], byID["akp_pct"],
-		byID["bjr"], byID["kg_per_ha"], byID["jjg_per_hk"], byID["ha_per_hk"], byID["brondolan_pct"], byID["tiket"], byID["jjg_grading"]}
+		byID["bjr"], byID["kg_per_ha"], byID["jjg_per_hk"], byID["ha_per_hk"], byID["brondolan_pct"], byID["tiket"], byID["jjg_grading"], byID["cakupan_grading_pct"], byID["kg_bkm"]}
 	for _, f := range fruit {
 		summary = append(summary, byID[mutuID(f)])
 	}
@@ -258,7 +261,7 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		row := Row{"tgl": x.tgl, "afdeling": afd, "afdeling_id": key, "blok": blok, "luas_blok_ha": nil, "pokok_produktif": nil,
 			"luas_panen_ha": nil, "hk": x.pemanen, "tiket": x.tiket, "tph": x.tph, "janjang": x.jjg, "bjr": nil, "kg_estimasi": nil,
 			"akp_pct": nil, "kg_per_ha": nil, "kg_per_hk": nil, "jjg_per_hk": ratio(float64(x.jjg), float64(x.pemanen)), "ha_per_hk": nil,
-			"brondolan_kg": Round(x.brd, 6), "brondolan_pct": nil, "jjg_grading": x.jjgGrad,
+			"brondolan_kg": Round(x.brd, 6), "brondolan_pct": nil, "jjg_grading": x.jjgGrad, "kg_bkm": nilOr(x.kgBKM), "cakupan_grading_pct": pct(float64(x.jjgGrad), float64(x.jjg)),
 			"tph_kotor_pct": pct(float64(x.kotor), float64(x.tiket)), "tph_tidak_rapi_pct": pct(float64(x.tidakRapi), float64(x.tiket)),
 			"_tph_kotor": x.kotor, "_tph_tidak_rapi": x.tidakRapi, "_jjg_bjr": int64(0), "_jjg_akp": int64(0), "_pokok_panen": 0.0}
 		if known && b.PlantedHa > 0 {
@@ -334,6 +337,9 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 			if x.ha != nil {
 				a.ha += *x.ha
 			}
+			if x.kgBKM != nil {
+				a.kgBKM += *x.kgBKM
+			}
 			if pokokPanen > 0 {
 				a.pokokPanen += pokokPanen
 				a.jjgForAKP += float64(x.jjg)
@@ -365,7 +371,7 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		t := Row{"luas_panen_ha": Round(a.ha, 6), "hk": int64(len(a.hk)), "tiket": a.tiket, "tph": a.tph, "janjang": a.jjg, "kg_estimasi": Round(a.kg, 6),
 			"bjr": ratio(a.kg, float64(a.jjgBJR)), "akp_pct": pct(a.jjgForAKP, a.pokokPanen), "kg_per_ha": ratio(a.kg, a.ha),
 			"kg_per_hk": ratio(a.kg, hkN), "jjg_per_hk": ratio(float64(a.jjg), hkN), "ha_per_hk": ratio(a.ha, hkN),
-			"brondolan_kg": Round(a.brd, 6), "brondolan_pct": pct(a.brd, a.kg), "jjg_grading": a.jjgGrad,
+			"brondolan_kg": Round(a.brd, 6), "brondolan_pct": pct(a.brd, a.kg), "jjg_grading": a.jjgGrad, "kg_bkm": Round(a.kgBKM, 6), "cakupan_grading_pct": pct(float64(a.jjgGrad), float64(a.jjg)),
 			"tph_kotor_pct": pct(float64(a.kotor), float64(a.tiket)), "tph_tidak_rapi_pct": pct(float64(a.tidakRapi), float64(a.tiket))}
 		for _, f := range fruit {
 			t[mutuID(f)] = pct(a.mutu[f.ID], float64(a.jjgGrad))

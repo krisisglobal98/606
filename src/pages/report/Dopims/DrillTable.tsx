@@ -18,7 +18,7 @@ export function DrillTable({ result, renderCell }: { result: DopimsResult; rende
   const levelCols = drill.map((id) => result.columns.find((c) => c.id === id)).filter((c): c is DopimsColumn => !!c)
   const valueCols = useMemo(() => result.columns.filter((c) => !drill.includes(c.id)), [result.columns, drill])
   const exact = useMemo(() => Object.fromEntries((result.groups ?? []).map((g) => [g.key, g.total])), [result.groups])
-  const tree = useMemo(() => buildDrill(result.columns, result.rows, drill, drill[0] === 'afdeling' ? exact : undefined), [result.columns, result.rows, drill, exact])
+  const tree = useMemo(() => buildDrill(result.columns, result.rows, drill, exact), [result.columns, result.rows, drill, exact])
   const [open, setOpen] = useState<Set<string>>(new Set())
   const rows = visibleNodes(tree, open)
   const deepestOpen = rows.reduce((d, r) => (r.open ? Math.max(d, r.node.level + 1) : d), 0)

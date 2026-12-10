@@ -159,7 +159,7 @@ type runBody struct {
 	Divisions []string `json:"divisions"`
 }
 
-const maxPageSize = 5000
+const maxPageSize = 10000
 
 func (s *Server) runReport(w http.ResponseWriter, r *http.Request) {
 	started := s.now()
