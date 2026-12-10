@@ -63,7 +63,7 @@ const QueryLogQuery = z.object({
  * Sign-in, session and sign-out. Separate so the real handlers (with the login throttle) can be tested
  * without a database, against any object with AuthService's login/logout.
  */
-export function registerAuthRoutes(app: FastifyInstance, k: Pick<Container, 'auth' | 'loginLimiter' | 'log'> & Partial<Pick<Container, 'access' | 'dataAccess'>>) {
+export function registerAuthRoutes(app: FastifyInstance, k: Pick<Container, 'auth' | 'loginLimiter' | 'log'> & Partial<Pick<Container, 'access' | 'dataAccess' | 'pimsSso'>>) {
   // The menus the user's role may open (Settings → Hak Akses Menu); the browser builds its navigation from them.
   // dataAccess: the user's own data access privileges (flags only; the scope itself is decided per request).
   const withMenus = async (u: User) => ({
@@ -109,7 +109,43 @@ export function registerAuthRoutes(app: FastifyInstance, k: Pick<Container, 'aut
     await k.auth.logout(bearer(req))
     return reply.code(204).send()
   })
+
+  // Sign-in from DOPIMS, step 2: the browser on /sso/pims trades the one-time ticket for a session (same one-device
+  // rules and takeOver as the login above). Failed tickets count like failed logins of the client address.
+  app.post('/api/auth/sso/pims/redeem', async (req) => {
+    const b = SsoRedeem.parse(req.body)
+    const ip = clientIp(req)
+    const a = k.loginLimiter.attempt(ip, 'sso:dopims')
+    if (!a.ok) throw new AppError(429, 'TOO_MANY_ATTEMPTS', `Terlalu banyak percobaan masuk. Coba lagi dalam ${Math.ceil(a.retryAfterSec / 60)} menit.`)
+    try {
+      const session = await k.auth.redeemSsoTicket(b.ticket, { ip, takeOver: b.takeOver === true })
+      k.loginLimiter.settle(a.ticket, 'success')
+      return { ...session, user: await withMenus(session.user) }
+    } catch (e) {
+      k.loginLimiter.settle(a.ticket, e instanceof AppError && e.code === 'SSO_TICKET_INVALID' ? 'invalid' : 'error')
+      throw e
+    }
+  })
+
+  // Sign-in from DOPIMS, step 1: called by the DOPIMS server (never a browser). Answers in the shape agreed with the
+  // DOPIMS team: { redirect_url, expires_in } or { code, message }.
+  app.post('/api/sso/pims/ticket', async (req, reply) => {
+    try {
+      if (!k.pimsSso?.enabled) throw new AppError(503, 'SSO_DISABLED', 'Masuk ke DOD dari DOPIMS belum diaktifkan. Hubungi admin DOD.')
+      const header = (n: string) => {
+        const v = req.headers[n]
+        return Array.isArray(v) ? v[0] : v
+      }
+      return await k.pimsSso.issue({ clientId: header('x-dod-client-id'), clientSecret: header('x-dod-client-secret'), pimsToken: bearer(req), body: req.body })
+    } catch (e) {
+      if (!(e instanceof AppError)) throw e
+      if (e.status >= 500) req.log.warn({ code: e.code, diagnostic: e.diagnostic }, 'request failed')
+      return reply.code(e.status).send({ code: e.code, message: e.message })
+    }
+  })
 }
+
+const SsoRedeem = z.object({ ticket: z.string().min(20).max(200), takeOver: z.boolean().optional() }).strict()
 
 export function registerRoutes(app: FastifyInstance, k: Container) {
   registerAccessRoutes(app, k)

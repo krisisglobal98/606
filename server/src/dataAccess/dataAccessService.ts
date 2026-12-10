@@ -23,6 +23,8 @@ import type { Logger } from '../log/logger.ts'
 import type { ValidationResult, ValidationStatus } from './datasetOrg.ts'
 import { fingerprintOf, forDataset, type AccessScope, type RowScope } from './guard.ts'
 import { SnapshotCache, type SnapshotLoader } from './orgMaster.ts'
+import { PIMS_ISSUER } from '../auth/pimsSso.ts'
+import { mapPimsScope, type PimsAssignment, type PimsScopeRow, type PimsSkip } from './pimsScope.ts'
 import { LEVEL_LABEL, LEVELS, ORG_KINDS, ORG_LEVELS, kindsFor, resolveAssignment, resolveAssignments, type Assignment, type Grant, type OrgLevel, type OrgSnapshot, type ScopeRules } from './scope.ts'
 
 const PimsId = z.string().regex(/^\d{1,20}$/, 'id PIMS berupa angka')
@@ -162,8 +164,8 @@ export class DataAccessService {
   /* ---------------- Assignments (access managers) ---------------- */
 
   /** Assignments of a user with their current validity (validity unknown when the master is unreachable). */
-  async listAssignments(userId: string): Promise<{ assignments: AssignmentView[]; unrestricted: boolean; masterAvailable: boolean }> {
-    const user = (await this.db.query<{ username: string }>('SELECT username FROM dor_user WHERE id = $1', [userId])).rows[0]
+  async listAssignments(userId: string): Promise<{ assignments: AssignmentView[]; unrestricted: boolean; masterAvailable: boolean; fromDopims: boolean }> {
+    const user = (await this.db.query<{ username: string; identity_issuer: string | null }>('SELECT username, identity_issuer FROM dor_user WHERE id = $1', [userId])).rows[0]
     if (!user) throw notFound('Pengguna tidak ditemukan.')
     const rows = (await this.db.query<Row>('SELECT * FROM dor_user_access WHERE user_id = $1 ORDER BY created_at, id', [userId])).rows
     let snap: OrgSnapshot | null = null
@@ -185,7 +187,42 @@ export class DataAccessService {
         createdBy: r.created_by,
       }
     })
-    return { assignments, unrestricted: this.isUnrestricted(user), masterAvailable: !!snap }
+    // fromDopims: the assignments are replaced from the DOPIMS scope at every DOPIMS sign-in (read-only in DOD).
+    return { assignments, unrestricted: this.isUnrestricted(user), masterAvailable: !!snap, fromDopims: user.identity_issuer === PIMS_ISSUER }
+  }
+
+  /**
+   * A DOPIMS user's scope rows as DOD assignments, with display labels (pimsScope.ts). Needs the organization master:
+   * unreachable → 503 and the sign-in stops (never a wider or stale scope).
+   */
+  async fromPims(rows: PimsScopeRow[]): Promise<{ assignments: (PimsAssignment & { label: string })[]; skipped: PimsSkip[] }> {
+    const snap = await this.snapshots.get()
+    const { assignments, skipped } = mapPimsScope(rows, snap, this.rules)
+    return { assignments: assignments.map((a) => ({ ...a, label: this.labelOf({ ...a, ownership: null }, snap) })), skipped }
+  }
+
+  /**
+   * Replaces the assignments of a DOPIMS-signed-in user inside the caller's transaction (the account row is locked by
+   * the caller). Audited as access.assignments.sync with before/after, actor = the user (DOPIMS is the source).
+   */
+  async replaceFromPims(c: pg.PoolClient, userId: string, list: (PimsAssignment & { label: string })[], meta: Record<string, unknown>) {
+    const before = (await c.query<Row>('SELECT * FROM dor_user_access WHERE user_id = $1', [userId])).rows.map(toAssignment)
+    await c.query('DELETE FROM dor_user_access WHERE user_id = $1', [userId])
+    for (const a of list) {
+      await c.query(
+        'INSERT INTO dor_user_access (user_id, level, org_level, org_kind, org_id, sub_kind, sub_id, ownership, label, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,NULL)',
+        [userId, a.level, a.orgLevel, a.orgKind, a.orgId, a.subKind, a.subId, a.label],
+      )
+    }
+    const sum = (l: Pick<Assignment, 'level' | 'orgKind' | 'orgId' | 'subId'>[]) => l.map((a) => ({ level: a.level, orgKind: a.orgKind, orgId: a.orgId, subId: a.subId }))
+    const key = (l: ReturnType<typeof sum>) => JSON.stringify(l.map((x) => JSON.stringify(x)).sort())
+    const changed = key(sum(before)) !== key(sum(list))
+    await c.query('INSERT INTO dor_audit (user_id, action, target, detail) VALUES ($1, $2, $1, $3)', [
+      userId,
+      'access.assignments.sync',
+      JSON.stringify({ source: 'dopims', changed, ...(changed ? { before: sum(before) } : {}), after: sum(list), ...meta }),
+    ])
+    return { changed }
   }
 
   /** Replaces a user's assignments. Only an access manager, never on their own account; every assignment must resolve. */
@@ -213,8 +250,9 @@ export class DataAccessService {
       throw e
     }
     await this.write(async (c) => {
-      const target = (await c.query<{ id: string }>('SELECT id FROM dor_user WHERE id = $1 FOR UPDATE', [userId])).rows[0]
+      const target = (await c.query<{ id: string; identity_issuer: string | null }>('SELECT id, identity_issuer FROM dor_user WHERE id = $1 FOR UPDATE', [userId])).rows[0]
       if (!target) throw notFound('Pengguna tidak ditemukan.')
+      if (target.identity_issuer === PIMS_ISSUER) throw new AppError(409, 'ACCESS_FROM_DOPIMS', 'Akses data pengguna ini mengikuti DOPIMS dan diperbarui setiap kali ia masuk dari DOPIMS. Ubah cakupannya di DOPIMS.')
       const before = (await c.query<Row>('SELECT * FROM dor_user_access WHERE user_id = $1', [userId])).rows.map(toAssignment)
       await c.query('DELETE FROM dor_user_access WHERE user_id = $1', [userId])
       for (const a of prepared) {

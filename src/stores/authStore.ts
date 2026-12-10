@@ -10,7 +10,11 @@ interface AuthState {
   token: string | null
   expiresAt: string | null
   user: User | null
+  /** The DOPIMS page to go back to, when this session was opened from DOPIMS (null otherwise). */
+  pimsReturnUrl: string | null
   login: (req: LoginRequest) => Promise<User>
+  /** Sign-in from DOPIMS with the one-time ticket of /sso/pims (same one-device rules and takeOver as login). */
+  ssoRedeem: (ticket: string, takeOver?: boolean) => Promise<User>
   logout: () => Promise<void>
   /** Reloads the signed-in user (role, menu permissions) from the server. */
   refresh: () => Promise<void>
@@ -23,6 +27,7 @@ export const useAuthStore = create<AuthState>()(
       token: null,
       expiresAt: null,
       user: null,
+      pimsReturnUrl: null,
       login: async (req) => {
         // One device, one user: another user signed in on this browser (e.g. in another tab) must sign out first;
         // with takeOver they are signed out here. The server checks the other browsers of the device.
@@ -33,7 +38,18 @@ export const useAuthStore = create<AuthState>()(
           await get().logout()
         }
         const s = await authService.login(req)
-        set({ token: s.token, expiresAt: s.expiresAt, user: s.user })
+        set({ token: s.token, expiresAt: s.expiresAt, user: s.user, pimsReturnUrl: null })
+        return s.user
+      },
+      ssoRedeem: async (ticket, takeOver) => {
+        // The account is known only once the ticket is redeemed: the server refuses (DEVICE_IN_USE) while another
+        // user holds this device. With takeOver, a session still held in this browser is signed out first.
+        if (takeOver && get().token) {
+          await useAuthStore.persist.rehydrate()
+          await get().logout()
+        }
+        const s = await authService.ssoRedeem({ ticket, ...(takeOver ? { takeOver } : {}) })
+        set({ token: s.token, expiresAt: s.expiresAt, user: s.user, pimsReturnUrl: s.returnUrl })
         return s.user
       },
       logout: async () => {
@@ -48,9 +64,9 @@ export const useAuthStore = create<AuthState>()(
         const user = await authService.me()
         if (get().token) set({ user })
       },
-      clear: () => set({ token: null, expiresAt: null, user: null }),
+      clear: () => set({ token: null, expiresAt: null, user: null, pimsReturnUrl: null }),
     }),
-    { name: AUTH_KEY, partialize: (s) => ({ token: s.token, expiresAt: s.expiresAt, user: s.user }) },
+    { name: AUTH_KEY, partialize: (s) => ({ token: s.token, expiresAt: s.expiresAt, user: s.user, pimsReturnUrl: s.pimsReturnUrl }) },
   ),
 )
 

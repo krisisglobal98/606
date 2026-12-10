@@ -72,6 +72,8 @@ export interface UserAccess {
   assignments: Assignment[]
   unrestricted: boolean
   masterAvailable: boolean
+  /** Access follows DOPIMS: replaced at every sign-in from DOPIMS, never edited in DOD. */
+  fromDopims?: boolean
   canEdit: boolean
 }
 

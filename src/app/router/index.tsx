@@ -8,6 +8,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
 
 const LoginPage = lazy(() => import('@/pages/Login/LoginPage'))
+const SsoPimsPage = lazy(() => import('@/pages/Login/SsoPimsPage'))
 const BerandaPage = lazy(() => import('@/pages/beranda/BerandaPage'))
 const AnalysisPage = lazy(() => import('@/pages/Analysis/AnalysisPage'))
 const SettingsPage = lazy(() => import('@/pages/Settings/SettingsPage'))
@@ -31,6 +32,8 @@ const m = (id: string, el: React.ReactNode) => <RequireMenu id={id}>{el}</Requir
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
+  // Sign-in from DOPIMS: the one-time ticket DOPIMS sends the browser here with (docs/SSO_DOPIMS.md).
+  { path: '/sso/pims', element: <SsoPimsPage /> },
   {
     element: <ProtectedRoute />,
     children: [

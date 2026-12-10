@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { BarChart3, ChevronDown, Database, FileText, House, KeyRound, LogOut, Settings as SettingsIcon } from 'lucide-react'
+import { ArrowLeft, BarChart3, ChevronDown, Database, FileText, House, KeyRound, LogOut, Settings as SettingsIcon } from 'lucide-react'
 import { Dropdown } from '@/components/common/Dropdown'
 import { LoadingState } from '@/components/common/StateView'
 import { allowedLanding, canOpenModule } from '@/app/auth/menuAccess'
@@ -31,6 +31,8 @@ const initials = (name: string) =>
 export function AppShell() {
   const user = useAuthStore((st) => st.user)
   const logout = useAuthStore((st) => st.logout)
+  // Set only for a session opened from DOPIMS (its Selector page, on an allowed origin).
+  const pimsReturnUrl = useAuthStore((st) => st.pimsReturnUrl)
   const [pwOpen, setPwOpen] = useState(false)
   const landing = useUiStore((st) => st.settings.landingPage)
   const navigate = useNavigate()
@@ -104,6 +106,11 @@ export function AppShell() {
               <button role="menuitem" onClick={() => (close(), setPwOpen(true))}>
                 <KeyRound size={15} />{' '}{tr('Ubah password')}
               </button>
+              {pimsReturnUrl && (
+                <button role="menuitem" onClick={() => (close(), window.location.assign(pimsReturnUrl))}>
+                  <ArrowLeft size={15} />{' '}{tr('Kembali ke DOPIMS')}
+                </button>
+              )}
               <hr />
               <button role="menuitem" onClick={() => (close(), void onLogout())}>
                 <LogOut size={15} />{' '}{tr('Keluar')}

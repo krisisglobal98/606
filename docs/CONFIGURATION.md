@@ -58,6 +58,20 @@ Rincian: [DATA_ACCESS.md](DATA_ACCESS.md). Semua bawaan bersifat fail-closed: ta
 | `DOD_DATA_UNRESTRICTED_USERS` | kosong | Username pemegang hak khusus `unrestricted_data` (audit grant/revoke saat start) |
 | `DOD_DATA_ACCESS_MANAGERS` | kosong | Username pengelola akses data (mengubah assignment pengguna lain) |
 
+## Masuk dari DOPIMS (SSO, opsional)
+
+| Variabel | Bawaan | Arti |
+|---|---|---|
+| `DOD_SSO_PIMS_ENABLED` | `false` | `true` untuk mengaktifkan masuk dari DOPIMS |
+| `DOD_SSO_PIMS_CLIENT_ID` / `DOD_SSO_PIMS_CLIENT_SECRET` | kosong | Identitas client DOPIMS; secret minimal 32 karakter acak |
+| `DOD_SSO_PIMS_VALIDATE_URL` | kosong | Endpoint `ValidateSession` DOPIMS |
+| `DOD_SSO_PIMS_PUBLIC_URL` | kosong | Alamat DOD yang dibuka browser, tanpa path |
+| `DOD_SSO_PIMS_RETURN_ORIGINS` | kosong | Origin DOPIMS Web yang boleh menjadi `return_url` (koma) |
+| `DOD_SSO_PIMS_TICKET_SECONDS` / `DOD_SSO_PIMS_TIMEOUT_MS` | `120` / `5000` | Masa berlaku tiket; batas waktu panggilan ValidateSession |
+| `DOD_SSO_PIMS_DEFAULT_ROLE` | `viewer` | Peran akun yang dibuat otomatis dari DOPIMS (`viewer`/`analyst`/`publisher`, bukan `admin`); akses datanya mengikuti DOPIMS |
+
+Rincian alur, penautan akun, dan kode penolakan: [SSO_DOPIMS.md](SSO_DOPIMS.md).
+
 Profil lama `DOD_DB_TARGET` / `DOD_DB_<TARGET>_*` ditolak saat start: hanya ada satu set `DOD_DB_*`. Membuat database dan role lokal: `scripts/setup-local-db.ps1` ([SETUP.md](SETUP.md#3-database-lokal)).
 
 ## Secret dan file lokal

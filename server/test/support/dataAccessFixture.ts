@@ -183,7 +183,7 @@ export function fakeDb(): FakeDb {
       f.settings.set(params[0] as string, JSON.parse(params[1] as string))
       return { rows: [], rowCount: 1 }
     }
-    if (s.startsWith('SELECT username FROM dor_user WHERE id = $1')) return { rows: f.users.has(params[0] as string) ? [{ username: f.users.get(params[0] as string) }] : [], rowCount: 0 }
+    if (s.startsWith('SELECT username, identity_issuer FROM dor_user WHERE id = $1')) return { rows: f.users.has(params[0] as string) ? [{ username: f.users.get(params[0] as string), identity_issuer: null }] : [], rowCount: 0 }
     if (s.startsWith('INSERT INTO dor_dataset_org_validation')) {
       f.validations.set(params[0] as string, { dataset_updated_at: new Date(params[1] as string), status: params[2] as 'ok', checked_at: new Date(), detail: JSON.parse(params[4] as string) })
       return { rows: [], rowCount: 1 }
@@ -195,7 +195,7 @@ export function fakeDb(): FakeDb {
     query: async (sql: string, params: unknown[] = []) => {
       const s = sql.replace(/\s+/g, ' ').trim()
       if (s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') return { rows: [] }
-      if (s.startsWith('SELECT id FROM dor_user WHERE id = $1 FOR UPDATE')) return { rows: f.users.has(params[0] as string) ? [{ id: params[0] }] : [] }
+      if (s.startsWith('SELECT id, identity_issuer FROM dor_user WHERE id = $1 FOR UPDATE')) return { rows: f.users.has(params[0] as string) ? [{ id: params[0], identity_issuer: null }] : [] }
       if (s.startsWith('SELECT * FROM dor_user_access WHERE user_id = $1')) return query(sql, params)
       if (s.startsWith('DELETE FROM dor_user_access WHERE user_id = $1')) return (f.assignments.set(params[0] as string, []), { rows: [] })
       if (s.startsWith('INSERT INTO dor_user_access')) {

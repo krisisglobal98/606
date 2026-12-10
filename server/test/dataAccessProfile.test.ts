@@ -154,6 +154,8 @@ describe('route inventory', () => {
   // Routes without report data (metadata, configuration, identity) or for dataset owners only (admin/analyst).
   const NO_REPORT_DATA = [
     'POST /api/auth/login', 'GET /api/auth/me', 'POST /api/auth/password', 'POST /api/auth/logout',
+    // Sign-in from DOPIMS (auth/pimsSso.ts): identity only, the session then goes through the guard like any other.
+    'POST /api/auth/sso/pims/redeem', 'POST /api/sso/pims/ticket',
     'GET /api/health', 'GET /api/health/database', 'GET /api/health/datawarehouse',
     'GET /api/dw/connections', 'GET /api/dw/connections/:id/schemas', 'GET /api/dw/connections/:id/schemas/:schema/tables', 'GET /api/dw/connections/:id/schemas/:schema/tables/:table/columns',
     'GET /api/categories', 'POST /api/categories', 'PATCH /api/categories/:id', 'DELETE /api/categories/:id',

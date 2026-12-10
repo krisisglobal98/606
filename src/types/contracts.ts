@@ -38,6 +38,10 @@ export const AuthSessionSchema = z.object({
   expiresAt: z.string(),
   user: UserSchema,
 })
+
+/** A session opened from DOPIMS (one-time ticket): also the DOPIMS page to go back to, when DOPIMS sent one. */
+export const SsoSessionSchema = AuthSessionSchema.extend({ returnUrl: z.string().nullable() })
+export type SsoSession = z.infer<typeof SsoSessionSchema>
 export type AuthSession = z.infer<typeof AuthSessionSchema>
 
 /* ---------------- Dataset & fields ---------------- */

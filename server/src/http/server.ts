@@ -16,7 +16,9 @@ declare module 'fastify' {
 }
 
 // (The Dashboard Generator share link was removed with the module; no data path is public.)
-const PUBLIC = [/^\/api\/auth\/login$/, /^\/api\/health(\/|$)/]
+// /api/sso/pims/ticket carries a DOPIMS token (not a DOD session) and authenticates the DOPIMS client itself;
+// /api/auth/sso/pims/redeem carries a one-time ticket. See auth/pimsSso.ts.
+const PUBLIC = [/^\/api\/auth\/login$/, /^\/api\/health(\/|$)/, /^\/api\/sso\/pims\/ticket$/, /^\/api\/auth\/sso\/pims\/redeem$/]
 /** Public paths that show more detail to a signed-in user (an invalid token is treated as anonymous). */
 const OPTIONAL_AUTH = /^\/api\/health\/datawarehouse$/
 

@@ -109,6 +109,61 @@ export interface Config {
     /** Data access managers: may change other users' assignments (never their own). */
     managers: string[]
   }
+  /** Sign-in from DOPIMS (docs/SSO_DOPIMS.md); null = off (the ticket endpoint answers SSO_DISABLED). */
+  ssoPims: {
+    clientId: string
+    clientSecret: string
+    validateUrl: string
+    /** Origin only, no trailing slash. */
+    publicUrl: string
+    returnOrigins: string[]
+    ticketMs: number
+    timeoutMs: number
+    /** Application role of an account created on its first DOPIMS sign-in (never admin). */
+    defaultRole: 'viewer' | 'analyst' | 'publisher'
+  } | null
+}
+
+/** An http(s) URL without user name or password; null when it is not one. */
+function httpUrl(raw: string): URL | null {
+  const u = URL.canParse(raw) ? new URL(raw) : null
+  return u && (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password ? u : null
+}
+
+function ssoPimsConfig(b: {
+  DOD_SSO_PIMS_ENABLED: string
+  DOD_SSO_PIMS_CLIENT_ID: string
+  DOD_SSO_PIMS_CLIENT_SECRET: string
+  DOD_SSO_PIMS_VALIDATE_URL: string
+  DOD_SSO_PIMS_PUBLIC_URL: string
+  DOD_SSO_PIMS_RETURN_ORIGINS: string
+  DOD_SSO_PIMS_TICKET_SECONDS: number
+  DOD_SSO_PIMS_TIMEOUT_MS: number
+  DOD_SSO_PIMS_DEFAULT_ROLE: 'viewer' | 'analyst' | 'publisher'
+}): Config['ssoPims'] {
+  if (b.DOD_SSO_PIMS_ENABLED !== 'true') return null
+  if (!b.DOD_SSO_PIMS_CLIENT_ID) throw new ConfigError('DOD_SSO_PIMS_CLIENT_ID wajib diisi bila DOD_SSO_PIMS_ENABLED=true.')
+  if (b.DOD_SSO_PIMS_CLIENT_SECRET.length < 32) throw new ConfigError('DOD_SSO_PIMS_CLIENT_SECRET minimal 32 karakter acak bila DOD_SSO_PIMS_ENABLED=true.')
+  const validate = httpUrl(b.DOD_SSO_PIMS_VALIDATE_URL)
+  if (!validate) throw new ConfigError('DOD_SSO_PIMS_VALIDATE_URL harus URL http(s) endpoint ValidateSession DOPIMS, tanpa user/password.')
+  const pub = httpUrl(b.DOD_SSO_PIMS_PUBLIC_URL)
+  if (!pub || pub.pathname !== '/' || pub.search || pub.hash) throw new ConfigError('DOD_SSO_PIMS_PUBLIC_URL harus alamat DOD tanpa path, mis. http://10.110.1.2:8100.')
+  const returnOrigins: string[] = []
+  for (const o of b.DOD_SSO_PIMS_RETURN_ORIGINS.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const u = httpUrl(o)
+    if (!u || u.pathname !== '/' || u.search || u.hash) throw new ConfigError(`DOD_SSO_PIMS_RETURN_ORIGINS: "${o}" bukan origin http(s) tanpa path.`)
+    returnOrigins.push(u.origin)
+  }
+  return {
+    clientId: b.DOD_SSO_PIMS_CLIENT_ID,
+    clientSecret: b.DOD_SSO_PIMS_CLIENT_SECRET,
+    validateUrl: validate.href,
+    publicUrl: pub.origin,
+    returnOrigins,
+    ticketMs: b.DOD_SSO_PIMS_TICKET_SECONDS * 1000,
+    timeoutMs: b.DOD_SSO_PIMS_TIMEOUT_MS,
+    defaultRole: b.DOD_SSO_PIMS_DEFAULT_ROLE,
+  }
 }
 
 const int = (def: number, min = 0, max = Number.MAX_SAFE_INTEGER) => z.coerce.number().int().min(min).max(max).default(def)
@@ -189,6 +244,21 @@ const Base = z.object({
   DOD_ORG_GMK_HEADER_IDS: idList('DOD_ORG_GMK_HEADER_IDS'),
   DOD_DATA_UNRESTRICTED_USERS: userList('DOD_DATA_UNRESTRICTED_USERS'),
   DOD_DATA_ACCESS_MANAGERS: userList('DOD_DATA_ACCESS_MANAGERS'),
+
+  // Sign-in from DOPIMS (docs/SSO_DOPIMS.md). Off unless DOD_SSO_PIMS_ENABLED=true and the rest is complete.
+  DOD_SSO_PIMS_ENABLED: z.enum(['true', 'false']).default('false'),
+  DOD_SSO_PIMS_CLIENT_ID: z.string().trim().regex(/^$|^[A-Za-z0-9._-]{3,64}$/, 'DOD_SSO_PIMS_CLIENT_ID: 3–64 huruf, angka, titik, garis bawah atau -').default(''),
+  DOD_SSO_PIMS_CLIENT_SECRET: z.string().default(''),
+  /** DOPIMS ValidateSession endpoint, called with the user's DOPIMS bearer token. */
+  DOD_SSO_PIMS_VALIDATE_URL: str(''),
+  /** DOD's address as the browser opens it (the ticket link starts with it), e.g. http://10.110.1.2:8100. */
+  DOD_SSO_PIMS_PUBLIC_URL: str(''),
+  /** Comma-separated origins DOPIMS may send as return_url (its Selector page), e.g. http://10.110.1.2:8140. */
+  DOD_SSO_PIMS_RETURN_ORIGINS: str(''),
+  DOD_SSO_PIMS_TICKET_SECONDS: int(120, 15, 600),
+  DOD_SSO_PIMS_TIMEOUT_MS: int(5_000, 500, 30_000),
+  /** Role of accounts created on first DOPIMS sign-in; an admin may change it later in Settings › Pengguna. */
+  DOD_SSO_PIMS_DEFAULT_ROLE: z.enum(['viewer', 'analyst', 'publisher'], { message: 'DOD_SSO_PIMS_DEFAULT_ROLE: viewer, analyst atau publisher (admin tidak boleh)' }).default('viewer'),
 })
 
 const optInt = (min = 0, max = Number.MAX_SAFE_INTEGER) => z.coerce.number().int().min(min).max(max).optional()
@@ -368,6 +438,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     connections,
     skippedConnections,
     production: (b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB) ? { database: b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB } : null,
+    ssoPims: ssoPimsConfig(b),
   }
 }
 

@@ -9,6 +9,7 @@
  * level/scope/ownership columns of dor_user stay in the table for rollback but are not read or written.
  */
 import { z } from 'zod'
+import { PIMS_ISSUER, PIMS_SUBJECT } from '../auth/pimsSso.ts'
 
 export const ROLES = ['admin', 'analyst', 'publisher', 'viewer'] as const
 
@@ -37,11 +38,16 @@ export interface Problem {
   message: string
 }
 
-/** SSO identity: both parts or neither; the issuer is an https URL. Username and e-mail are never the key. */
+/**
+ * SSO identity: both parts or neither; the issuer is an https URL, or `dopims` for an account opened from DOPIMS.
+ * Username and e-mail are never the key.
+ */
 export function ssoProblems(issuer: string | null, subject: string | null): Problem[] {
   if (!issuer && !subject) return []
   if (!issuer) return [{ field: 'identityIssuer', message: 'Identity issuer wajib diisi bersama external subject.' }]
   if (!subject) return [{ field: 'externalSubject', message: 'External subject wajib diisi bersama identity issuer.' }]
+  // Sign-in from DOPIMS (docs/SSO_DOPIMS.md): issuer `dopims`, subject = the DOPIMS user id.
+  if (issuer === PIMS_ISSUER) return PIMS_SUBJECT.test(subject) ? [] : [{ field: 'externalSubject', message: 'Untuk issuer dopims, external subject adalah user id DOPIMS (angka), mis. 1234567890123456789.' }]
   const url = URL.canParse(issuer) ? new URL(issuer) : null
   if (!url || url.protocol !== 'https:' || url.username || url.password) return [{ field: 'identityIssuer', message: 'Identity issuer harus berupa URL https, mis. https://sso.perusahaan.com.' }]
   return []

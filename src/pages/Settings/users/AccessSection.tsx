@@ -57,6 +57,12 @@ export function AccessSection({ userId }: { userId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {a.fromDopims && (
+        <div className="callout callout--info" role="note">
+          <Info size={16} aria-hidden />
+          <span>{tr('Akses data akun ini mengikuti DOPIMS: diperbarui otomatis setiap kali pengguna masuk dari DOPIMS. Ubah cakupannya di DOPIMS, bukan di sini.')}</span>
+        </div>
+      )}
       {a.unrestricted && (
         <div className="callout callout--warning" role="note">
           <ShieldAlert size={16} aria-hidden />
@@ -111,7 +117,7 @@ export function AccessSection({ userId }: { userId: string }) {
             </Button>
           </div>
         </>
-      ) : (
+      ) : a.fromDopims ? null : (
         <p className="t-meta">{tr('Hanya pengelola akses data yang dapat mengubah assignment, dan tidak untuk akunnya sendiri.')}</p>
       )}
     </div>

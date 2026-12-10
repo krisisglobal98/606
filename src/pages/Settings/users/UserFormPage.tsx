@@ -164,12 +164,12 @@ function Form({ existing }: { existing: ManagedUser | null }) {
           </div>
         </Section>
 
-        <Section icon={<Link2 size={20} aria-hidden />} title={tr('Identitas SSO')} optional sub={tr('Untuk integrasi SSO tahap berikutnya; login saat ini dikelola DOD.')}>
+        <Section icon={<Link2 size={20} aria-hidden />} title={tr('Identitas SSO')} optional sub={tr('Akun DOPIMS dibuat otomatis saat pertama kali masuk dari DOPIMS (issuer dopims, external subject = user id DOPIMS); akses datanya mengikuti DOPIMS.')}>
           <div className={s.sso}>
             <div className="field">
               <label htmlFor="u-issuer" className="t-label">{tr('Identity issuer')}</label>
               <input id="u-issuer" className="input mono" value={v.identityIssuer ?? ''} onChange={(e) => set({ identityIssuer: e.target.value || null })} placeholder={tr('Masukkan identity issuer')} spellCheck={false} aria-invalid={!!problem('identityIssuer')} />
-              <span className={s.hint}>{tr('Contoh: https://sso.perusahaan.com')}</span>
+              <span className={s.hint}>{tr('DOPIMS: dopims. Penyedia lain: URL https, mis. https://sso.perusahaan.com')}</span>
               <Err msg={problem('identityIssuer')} />
             </div>
             <div className="field">

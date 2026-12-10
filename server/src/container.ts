@@ -9,6 +9,7 @@ import { ResultCache } from './analytics/resultCache.ts'
 import { FilterValueStore, PgFilterValueStorage } from './analytics/filterValues.ts'
 import { AuthService } from './auth/authService.ts'
 import { LoginLimiter } from './auth/loginLimiter.ts'
+import { PimsSso } from './auth/pimsSso.ts'
 import { CategoryService } from './categories/categoryService.ts'
 import type { Config } from './config/config.ts'
 import { DatasetService } from './datasets/datasetService.ts'
@@ -61,6 +62,7 @@ export function createContainer(config: Config, log: Logger) {
   const analytics = new AnalyticsService(datasets, query, config, dataAccess, resultCache, filterValues)
   const auth = new AuthService(db, config, log)
   const loginLimiter = new LoginLimiter(config.auth.loginLimit)
+  const pimsSso = new PimsSso(config, auth, dataAccess, log)
   const categories = new CategoryService(db)
   const savedReports = new SavedReportService(db, categories)
   const access = new AccessService(db, log)
@@ -71,7 +73,7 @@ export function createContainer(config: Config, log: Logger) {
   const companyDb = new CompanyDbMap(profile, db)
   const profileOps = new ProfileOps(profile, profileUnits, db, companyDb, blockBudget)
   const vehicleEtl = new VehicleEtl(profile, profileUnits, companyDb, db)
-  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, filterValues, analytics, auth, access, loginLimiter, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl }
+  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, filterValues, analytics, auth, access, loginLimiter, pimsSso, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl }
 }
 
 export type Container = ReturnType<typeof createContainer>

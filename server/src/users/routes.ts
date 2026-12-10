@@ -46,7 +46,8 @@ export function registerUserRoutes(app: FastifyInstance, k: Container) {
 
   app.get<{ Params: { id: string } }>('/api/users/:id/access', async (req) => {
     const u = adminOrManager(req)
-    return { ...(await k.dataAccess.listAssignments(req.params.id)), canEdit: k.dataAccess.isManager(u) && u.id !== req.params.id }
+    const list = await k.dataAccess.listAssignments(req.params.id)
+    return { ...list, canEdit: k.dataAccess.isManager(u) && u.id !== req.params.id && !list.fromDopims }
   })
   app.put<{ Params: { id: string } }>('/api/users/:id/access', async (req) => {
     const u = requireRole(req)

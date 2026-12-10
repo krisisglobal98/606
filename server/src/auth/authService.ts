@@ -37,6 +37,20 @@ async function verifyPassword(pw: string, stored: string): Promise<boolean> {
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex')
 
+/** The client address of a sign-in (clientIp(), trusted-proxy aware) and whether the person chose takeOver. */
+/** An identity confirmed by a trusted sign-in source (DOPIMS ValidateSession). */
+export interface SsoIdentity {
+  issuer: string
+  subject: string
+  username: string | null
+  name: string | null
+}
+
+export interface Device {
+  ip?: string | null
+  takeOver?: boolean
+}
+
 /** Same wording as the browser's own check (src/stores/deviceSession.ts). */
 export const deviceInUseMessage = (holder: { name: string; username: string }) =>
   `Perangkat ini sedang dipakai oleh ${holder.name || holder.username} (${holder.username}). Keluarkan akun tersebut dari perangkat ini sebelum masuk dengan akun lain.`
@@ -104,7 +118,7 @@ export class AuthService {
    * userForToken) and the sign-in goes ahead. The same user may sign in again from the same address (another
    * browser of the device). An unknown address is not bound to a device.
    */
-  async login(username: string, password: string, device: { ip?: string | null; takeOver?: boolean } = {}) {
+  async login(username: string, password: string, device: Device = {}) {
     const { rows } = await this.db.query<User & { password_hash: string; active: boolean }>('SELECT id, username, name, role, password_hash, active FROM dor_user WHERE lower(username) = lower($1)', [username.trim()])
     const u = rows[0]
     // Always run a hash comparison so response time does not reveal whether the user exists.
@@ -113,6 +127,133 @@ export class AuthService {
       this.log.info({ username: username.trim().slice(0, 64), reason: !u ? 'unknown_user' : !u.active ? 'inactive' : 'bad_password' }, 'login rejected')
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Username atau password salah.')
     }
+    const user: User = { id: u.id, username: u.username, name: u.name, role: u.role }
+    return (await this.openSession(device, async () => ({ user }))).session
+  }
+
+  /**
+   * DOPIMS sign-in, step 1 (called by the DOPIMS server after DOPIMS confirmed the person's session; see
+   * auth/pimsSso.ts): a one-time ticket for the DOD account of that DOPIMS identity, created on first use
+   * (provision). One transaction: account, data access (`sync`, from the DOPIMS scope) and ticket commit together
+   * or not at all. Refused only when an admin deactivated the account. Only the ticket's hash is stored.
+   */
+  async issueSsoTicket(
+    identity: SsoIdentity,
+    opts: { returnUrl: string | null; ttlMs: number; defaultRole: Role },
+    sync: (client: pg.PoolClient, userId: string) => Promise<Record<string, unknown>>,
+  ) {
+    const ticket = randomBytes(32).toString('base64url')
+    const client = await this.db.pool.connect()
+    let broken: Error | undefined
+    try {
+      await client.query('BEGIN')
+      // Two tabs opening DOD at once must not create the account twice.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.sso|${identity.issuer}|${identity.subject}`])
+      const found = await client.query<{ id: string; username: string; name: string; active: boolean }>(
+        'SELECT id, username, name, active FROM dor_user WHERE identity_issuer = $1 AND external_subject = $2 FOR UPDATE',
+        [identity.issuer, identity.subject],
+      )
+      let u = found.rows[0]
+      let created = false
+      if (!u) {
+        u = await this.provision(client, identity, opts.defaultRole)
+        created = true
+      } else if (!u.active) {
+        throw new AppError(403, 'DOD_ACCOUNT_INACTIVE', 'Akun DOD Anda dinonaktifkan oleh admin DOD. Hubungi admin DOD.')
+      } else if (identity.name && identity.name !== u.name) {
+        await client.query('UPDATE dor_user SET name = $2, updated_at = now() WHERE id = $1', [u.id, identity.name])
+      }
+      const synced = await sync(client, u.id)
+      await client.query('DELETE FROM dor_sso_ticket WHERE expires_at < now() OR used_at IS NOT NULL')
+      await client.query(
+        `INSERT INTO dor_sso_ticket (ticket_hash, user_id, issuer, subject, return_url, expires_at) VALUES ($1,$2,$3,$4,$5, now() + $6 * interval '1 millisecond')`,
+        [hashToken(ticket), u.id, identity.issuer, identity.subject, opts.returnUrl, opts.ttlMs],
+      )
+      await client.query('INSERT INTO dor_audit (user_id, action, target, detail) VALUES ($1, $2, $1, $3)', [u.id, 'auth.sso_ticket', JSON.stringify({ issuer: identity.issuer, subject: identity.subject, created })])
+      await client.query('COMMIT')
+      return { ticket, username: u.username, created, ...synced }
+    } catch (e) {
+      broken = await rollback(client, e)
+      throw e
+    } finally {
+      client.release(broken)
+    }
+  }
+
+  /**
+   * First DOPIMS sign-in: the DOD account is created from the DOPIMS identity (no manual mapping). Username = the
+   * DOPIMS username; if a DOD account already has it, `<username>@dopims` (an existing account is never taken over
+   * by name). The password is random and never shown: the account signs in only through DOPIMS.
+   */
+  private async provision(client: pg.PoolClient, identity: SsoIdentity, role: Role) {
+    const base = (identity.username ?? '').trim().replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 56)
+    const candidates = base.length >= 3 ? [base, `${base}@dopims`] : [`pims.${identity.subject}`.slice(0, 64)]
+    let username: string | null = null
+    for (const c of candidates) {
+      const taken = await client.query('SELECT 1 FROM dor_user WHERE lower(username) = lower($1)', [c])
+      if (!taken.rowCount) {
+        username = c
+        break
+      }
+    }
+    if (!username) throw new AppError(409, 'PIMS_USERNAME_TAKEN', 'Akun DOD untuk Anda tidak dapat dibuat karena username Anda sudah dipakai di DOD. Hubungi admin DOD.')
+    const name = (identity.name ?? '').trim().slice(0, 120) || username
+    const r = await client.query<{ id: string }>(
+      'INSERT INTO dor_user (username, name, role, identity_issuer, external_subject, active, password_hash) VALUES ($1,$2,$3,$4,$5,true,$6) RETURNING id',
+      [username, name, role, identity.issuer, identity.subject, await hashPassword(randomBytes(32).toString('base64url'))],
+    )
+    const id = r.rows[0]!.id
+    await client.query('INSERT INTO dor_audit (user_id, action, target, detail) VALUES ($1, $2, $1, $3)', [id, 'user.provision', JSON.stringify({ issuer: identity.issuer, subject: identity.subject, username, role })])
+    this.log.info({ username, role }, 'sso: DOD account created from DOPIMS')
+    return { id, username, name, active: true }
+  }
+
+  /**
+   * DOPIMS sign-in, step 2 (the browser, on /sso/pims): trades a ticket for an ordinary session under the same
+   * one-device rules as login(). The ticket is spent only when the session opens: a DEVICE_IN_USE / ACCOUNT_IN_USE
+   * refusal leaves it usable, so the person can choose takeOver within its lifetime. Every refusal carries the
+   * DOPIMS return address (details.returnUrl) so the page can offer the way back.
+   */
+  async redeemSsoTicket(ticket: string, device: Device = {}) {
+    const invalid = () => new AppError(400, 'SSO_TICKET_INVALID', 'Tautan masuk dari DOPIMS sudah tidak berlaku atau sudah dipakai. Buka lagi DOD dari menu DOPIMS.')
+    let returnUrl: string | null = null
+    try {
+      const r = await this.openSession(device, async (client) => {
+        const t = await client.query<{ user_id: string; issuer: string; subject: string; return_url: string | null }>(
+          'SELECT user_id, issuer, subject, return_url FROM dor_sso_ticket WHERE ticket_hash = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE',
+          [hashToken(ticket)],
+        )
+        const row = t.rows[0]
+        if (!row) throw invalid()
+        returnUrl = row.return_url
+        // The account must still be active and still linked to the identity the ticket was issued for.
+        const u = await client.query<User>(
+          'SELECT id, username, name, role FROM dor_user WHERE id = $1 AND active AND identity_issuer = $2 AND external_subject = $3',
+          [row.user_id, row.issuer, row.subject],
+        )
+        if (!u.rows[0]) throw new AppError(403, 'DOD_ACCOUNT_INACTIVE', 'Akun DOD Anda sedang tidak aktif atau tidak lagi terhubung dengan akun DOPIMS. Hubungi admin DOD.')
+        return { user: u.rows[0], detail: { via: 'dopims', subject: row.subject } }
+      }, async (client) => {
+        await client.query('UPDATE dor_sso_ticket SET used_at = now() WHERE ticket_hash = $1', [hashToken(ticket)])
+      })
+      return { ...r.session, returnUrl }
+    } catch (e) {
+      if (e instanceof AppError && returnUrl) e.details = { ...(e.details as object | undefined), returnUrl }
+      throw e
+    }
+  }
+
+  /**
+   * Opens a session for the user `resolve` returns, inside one transaction (resolve runs first, so it may lock rows
+   * such as an SSO ticket). One device, one user, and one user, one device: `device.ip` is the client address
+   * (clientIp(), trusted-proxy aware). See login() for the rules. `beforeCommit` runs after the session row is
+   * written (e.g. spends the ticket).
+   */
+  private async openSession(
+    device: Device,
+    resolve: (client: pg.PoolClient) => Promise<{ user: User; detail?: Record<string, unknown> }>,
+    beforeCommit?: (client: pg.PoolClient) => Promise<void>,
+  ) {
     const ip = device.ip && device.ip !== 'unknown' ? device.ip : null
     const token = randomBytes(32).toString('base64url')
     const expiresAt = new Date(Date.now() + this.config.auth.sessionHours * 3600e3)
@@ -120,8 +261,11 @@ export class AuthService {
     // order): two users signing in from one device, or one user from two devices, at the same moment cannot both pass.
     const client = await this.db.pool.connect()
     let broken: Error | undefined
+    let u!: User
     try {
       await client.query('BEGIN')
+      const resolved = await resolve(client)
+      u = resolved.user
       if (ip) {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.user|${u.id}`])
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`dod.device|${ip}`])
@@ -158,7 +302,9 @@ export class AuthService {
         }
       }
       await client.query('INSERT INTO dor_session (token_hash, user_id, expires_at, client_ip) VALUES ($1,$2,$3,$4)', [hashToken(token), u.id, expiresAt, ip])
-      await client.query('INSERT INTO dor_audit (user_id, action) VALUES ($1, $2)', [u.id, 'auth.login'])
+      if (resolved.detail) await client.query('INSERT INTO dor_audit (user_id, action, detail) VALUES ($1, $2, $3)', [u.id, 'auth.login', JSON.stringify(resolved.detail)])
+      else await client.query('INSERT INTO dor_audit (user_id, action) VALUES ($1, $2)', [u.id, 'auth.login'])
+      if (beforeCommit) await beforeCommit(client)
       await client.query('COMMIT')
     } catch (e) {
       broken = await rollback(client, e)
@@ -169,7 +315,7 @@ export class AuthService {
     await this.db.query('DELETE FROM dor_session WHERE expires_at < now()')
     await this.db.query(`DELETE FROM dor_session_end WHERE ended_at < now() - interval '${SESSION_END_KEEP_HOURS} hours'`)
     const user: User = { id: u.id, username: u.username, name: u.name, role: u.role }
-    return { token, expiresAt: expiresAt.toISOString(), user }
+    return { session: { token, expiresAt: expiresAt.toISOString(), user } }
   }
 
   async userForToken(token: string | null): Promise<User> {
