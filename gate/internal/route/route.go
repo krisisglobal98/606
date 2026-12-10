@@ -32,6 +32,13 @@ type Division struct {
 	Name       string `json:"name"`
 }
 
+// FruitQuality is one grading kind (ms_fruitquality), e.g. BM Buah Mentah.
+type FruitQuality struct {
+	ID   int64
+	Code string
+	Name string
+}
+
 type Block struct {
 	ID              int64   `json:"id"`
 	Code            string  `json:"code"`
@@ -54,6 +61,8 @@ type Unit struct {
 	divByID   map[int64]Division
 	Blocks    map[int64]Block   `json:"-"`
 	Holidays  map[string]string `json:"-"` // YYYY-MM-DD → name (BU-wide or national)
+	// Fruit: ms_fruitquality (grading kinds of trx_harvest_quality), id → code and name; the same for every BU.
+	Fruit map[int64]FruitQuality `json:"-"`
 	loaded    time.Time
 }
 
@@ -195,7 +204,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 }
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
-	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, loaded: time.Now()}
+	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -257,6 +266,20 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 			}
 			u.Holidays[d] = n
 		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, ''), COALESCE(name, '') FROM ms_fruitquality WHERE is_deleted = false`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var f FruitQuality
+			if err := rows.Scan(&f.ID, &f.Code, &f.Name); err != nil {
+				return err
+			}
+			u.Fruit[f.ID] = f
+		}
 		return rows.Err()
 	})
 	if err != nil {
@@ -293,7 +316,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 }
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
-	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, loaded: time.Now()}
+	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}

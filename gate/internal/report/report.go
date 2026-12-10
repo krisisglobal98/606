@@ -7,6 +7,8 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,9 +50,14 @@ type Column struct {
 	Label    string `json:"label"`
 	Type     string `json:"type"` // date | text | int | num
 	Unit     string `json:"unit,omitempty"`
-	Decimals int    `json:"decimals,omitempty"`
+	Decimals int    `json:"decimals"` // always sent: 0 means a whole number
 	// Sum: the column is added up in subtotals and the total.
 	Sum bool `json:"sum,omitempty"`
+	// Num / Den: a ratio column is Num ÷ Den × Scale over the rows of a subtotal (row fields, also hidden "_" ones),
+	// so drilldown subtotals recompute it instead of averaging it.
+	Num   string  `json:"num,omitempty"`
+	Den   string  `json:"den,omitempty"`
+	Scale float64 `json:"scale,omitempty"`
 }
 
 type Row map[string]any
@@ -69,6 +76,8 @@ type Result struct {
 	Groups []Group `json:"groups,omitempty"`
 	// Summary: the columns of the total and group rows when they differ from the Sum columns of Columns.
 	Summary []Column `json:"summary,omitempty"`
+	// Drill: the hierarchy of the drilldown table (column ids, top first), e.g. afdeling → blok → tgl.
+	Drill []string `json:"drill,omitempty"`
 	Total   Row      `json:"total"`
 	Notes  []string `json:"notes,omitempty"`
 }
@@ -167,4 +176,22 @@ func Totals(cols []Column, rows []Row, groupKey, groupLabel string) (Row, []Grou
 	}
 	sort.SliceStable(groups, func(a, b int) bool { return groups[a].Label < groups[b].Label })
 	return total, groups
+}
+
+// thousands writes an integer with dots between thousands, as the pages show numbers (12.345).
+func thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b strings.Builder
+	for i, c := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte('.')
+		}
+		b.WriteRune(c)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
 }

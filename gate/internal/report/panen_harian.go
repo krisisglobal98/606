@@ -57,7 +57,7 @@ var panenHarianCols = []Column{
 	{ID: "tiket", Label: "Tiket", Type: "int", Sum: true},
 	{ID: "janjang", Label: "Janjang", Type: "int", Unit: "jjg", Sum: true},
 	{ID: "brondolan_kg", Label: "Brondolan", Type: "num", Unit: "kg", Decimals: 2, Sum: true},
-	{ID: "kg_bjr", Label: "BJR", Type: "num", Unit: "kg/jjg", Decimals: 2},
+	{ID: "kg_bjr", Label: "BJR", Type: "num", Unit: "kg/jjg", Decimals: 2, Num: "kg_estimasi", Den: "_jjg_bjr", Scale: 1},
 	{ID: "bjr_period", Label: "Periode BJR", Type: "text"},
 	{ID: "kg_estimasi", Label: "Kg Estimasi", Type: "num", Unit: "kg", Decimals: 0, Sum: true},
 }
@@ -108,12 +108,13 @@ func panenHarianResult(u *route.Unit, raw []panenRow) *Result {
 			blok = b.Code
 		}
 		row := Row{"tgl": x.tgl, "afdeling": afd, "afdeling_id": afdKey, "blok": blok, "tiket": x.tiket, "janjang": x.janjang,
-			"brondolan_kg": Round(x.brondolan, 6), "kg_bjr": nil, "bjr_period": nil, "kg_estimasi": nil}
+			"brondolan_kg": Round(x.brondolan, 6), "kg_bjr": nil, "bjr_period": nil, "kg_estimasi": nil, "_jjg_bjr": int64(0)}
 		if x.kgBJR == nil {
 			noBJR++
 		} else {
 			row["kg_bjr"] = Round(*x.kgBJR, 6)
 			row["kg_estimasi"] = Round(*x.kgEstimasi, 6)
+			row["_jjg_bjr"] = x.janjang
 			per := int(*x.period)
 			row["bjr_period"] = fmt.Sprintf("%04d-%02d", per/100, per%100)
 			if month := x.tgl[0:4] + x.tgl[5:7]; strconv.Itoa(per) != month {
@@ -162,5 +163,5 @@ func panenHarianResult(u *route.Unit, raw []panenRow) *Result {
 	if fallback > 0 {
 		notes = append(notes, fmt.Sprintf("%d baris memakai BJR bulan terakhir yang tersedia (kolom Periode BJR).", fallback))
 	}
-	return &Result{Columns: panenHarianCols, Rows: out, Groups: groups, Total: total, Notes: notes}
+	return &Result{Columns: panenHarianCols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "blok", "tgl"}}
 }

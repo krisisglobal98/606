@@ -32,6 +32,10 @@ export interface DopimsColumn {
   unit?: string
   decimals?: number
   sum?: boolean
+  /** A ratio: num ÷ den × scale over the rows of a subtotal (row fields, also hidden "_" ones). */
+  num?: string
+  den?: string
+  scale?: number
 }
 
 export type DopimsRow = Record<string, string | number | null>
@@ -44,6 +48,8 @@ export interface DopimsResult {
   total: DopimsRow
   /** Columns of the total and group rows when the report sets them (else the sum columns). */
   summary?: DopimsColumn[] | null
+  /** Drilldown hierarchy (column ids, top first), e.g. afdeling → blok → tgl. */
+  drill?: string[] | null
   notes: string[] | null
   page: { page: number; pageSize: number; totalRows: number }
   period: { from: string; to: string }
