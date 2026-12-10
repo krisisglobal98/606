@@ -36,6 +36,7 @@ Browser ──▶ IIS :8100 ──▶ DOD API 127.0.0.1:8181 ──▶ dod-gate 
 | id | Report | Status |
 |---|---|---|
 | `panen-harian` | Produksi Panen Harian: tiket, janjang, brondolan, BJR, kg estimasi per date / afdeling / block | Validated by DOPIMS (SAM-1, Nov 2026: 575/575 rows identical) |
+| `pusingan-panen` | Pusingan Panen: one row per (block, harvest date); interval = days since the block's previous harvest date (looked for up to 90 days before the period); MERAH when the interval is above the threshold. Summary: rows, blocks, average and maximum interval, MERAH count | Awaiting DOPIMS validation |
 
 Each new report is added only after DOPIMS has validated it on SAM-1, Nov 2026 (total, per afdeling, CSV).
 
@@ -62,6 +63,8 @@ On the server: `D:\DODMinimal\config\gate.env`. In development you choose the fi
 | `DOD_GATE_CACHE_SECONDS` | 60 | How long a result is cached. |
 | `DOD_GATE_MAX_DAYS` | 92 | Upper limit of the period, for all reports. |
 | `DOD_GATE_CHECK_DB` | — | Optional: a PT database whose columns and indexes are checked at startup. |
+| `DOD_GATE_PUSINGAN_DAYS` | 10 (1–90) | Pusingan Panen: an interval above this many days is MERAH. |
+| `DOD_GATE_PUSINGAN_DAYS_BU` | — | Per-BU threshold, e.g. `SAM-1=14,PKS-2=12`. Overrides the default for those BUs. Restart DODMIN-GATE after a change. |
 
 For now the gate uses the DOD database account (`DOD_DB_USER`). This is the owner's decision until a dedicated
 account (`dodgate_ro`) exists. To move to its own account, change only `DOD_GATE_PG_USER` and

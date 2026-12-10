@@ -108,7 +108,7 @@ function ResultCard({ run, onDownload, unitLabel }: { run: { status: string; res
   )
   const summary = useMemo(() => {
     if (!r) return null
-    const sumCols = r.columns.filter((c) => c.sum || c.id === 'kg_bjr')
+    const sumCols = r.summary?.length ? r.summary : r.columns.filter((c) => c.sum || c.id === 'kg_bjr')
     const rows = [...(r.groups ?? []).map((g) => ({ label: `${tr('Afdeling')} ${g.label}`, t: g.total, n: g.rows })), { label: tr('Total'), t: r.total, n: r.page.totalRows }]
     return { sumCols, rows }
   }, [r])

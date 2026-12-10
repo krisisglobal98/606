@@ -59,6 +59,17 @@ func TestMasterAndHostMapSeparate(t *testing.T) {
 	}
 }
 
+func TestPusinganThreshold(t *testing.T) {
+	c, err := Parse(env(base), "x")
+	if err != nil || c.PusinganDays != 10 || len(c.PusinganDaysBU) != 0 {
+		t.Fatalf("default: %v %+v", err, c)
+	}
+	c, err = Parse(env(with(map[string]string{"DOD_GATE_PUSINGAN_DAYS": "12", "DOD_GATE_PUSINGAN_DAYS_BU": "sam-1=14, PKS-2 = 7"})), "x")
+	if err != nil || c.PusinganDays != 12 || c.PusinganDaysBU["SAM-1"] != 14 || c.PusinganDaysBU["PKS-2"] != 7 {
+		t.Fatalf("set: %v %+v", err, c.PusinganDaysBU)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	for name, extra := range map[string]map[string]string{
 		"short key":             {"DOD_GATE_KEY": "short"},
@@ -71,6 +82,8 @@ func TestRefusals(t *testing.T) {
 		"bad host map":          {"DOD_GATE_DB_HOST_MAP": "dor_apims_sam"},
 		"too many conns/db":     {"DOD_GATE_POOL_PER_DB": "50"},
 		"max days out of range": {"DOD_GATE_MAX_DAYS": "1000"},
+		"pusingan out of range": {"DOD_GATE_PUSINGAN_DAYS": "0"},
+		"pusingan per BU bad":   {"DOD_GATE_PUSINGAN_DAYS_BU": "SAM-1=x"},
 	} {
 		if _, err := Parse(env(with(extra)), "x"); err == nil {
 			t.Errorf("%s: accepted", name)

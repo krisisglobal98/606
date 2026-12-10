@@ -42,6 +42,8 @@ export interface DopimsResult {
   rows: DopimsRow[]
   groups: { key: string; label: string; total: DopimsRow; rows: number }[] | null
   total: DopimsRow
+  /** Columns of the total and group rows when the report sets them (else the sum columns). */
+  summary?: DopimsColumn[] | null
   notes: string[] | null
   page: { page: number; pageSize: number; totalRows: number }
   period: { from: string; to: string }

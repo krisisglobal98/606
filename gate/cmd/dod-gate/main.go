@@ -29,8 +29,8 @@ import (
 	"dod/gate/internal/server"
 )
 
-func reports() *report.Registry {
-	return report.NewRegistry(report.PanenHarian{})
+func reports(cfg *config.Config) *report.Registry {
+	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU})
 }
 
 func main() {
@@ -121,12 +121,12 @@ func serve(cfg *config.Config) int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	pools := db.New(cfg)
 	defer pools.Close()
-	srv := server.New(cfg, log, reports(), units{newRouter(cfg, pools), cfg, pools}, pools.ReadOnly, pools)
+	srv := server.New(cfg, log, reports(cfg), units{newRouter(cfg, pools), cfg, pools}, pools.ReadOnly, pools)
 
 	if cfg.CheckDB != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		err := pools.ReadOnly(ctx, cfg.CheckDB, func(tx pgx.Tx) error {
-			for _, r := range reports().All() {
+			for _, r := range reports(cfg).All() {
 				m, err := schema.Missing(ctx, tx, r.Needs())
 				if err != nil {
 					return err
@@ -202,7 +202,7 @@ func check(cfg *config.Config, buCode string) int {
 	ok("routing %s (%s) → %s, %d afdeling, %d blok", u.Code, u.Name, pools.Target(u.Database), len(u.Divisions), len(u.Blocks))
 
 	err = pools.ReadOnly(ctx, u.Database, func(tx pgx.Tx) error {
-		for _, r := range reports().All() {
+		for _, r := range reports(cfg).All() {
 			m, err := schema.Missing(ctx, tx, r.Needs())
 			if err != nil {
 				return err

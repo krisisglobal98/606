@@ -47,6 +47,10 @@ type Config struct {
 	MaxDays          int
 	CheckDB          string
 
+	// Pusingan Panen: an interval above this many days is flagged MERAH (owner: 10); per BU code when set.
+	PusinganDays   int
+	PusinganDaysBU map[string]int
+
 	File string // the env file read, for messages
 }
 
@@ -209,6 +213,21 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.Cache = time.Duration(num("DOD_GATE_CACHE_SECONDS", 60, 0, 600)) * time.Second
 	c.MaxDays = num("DOD_GATE_MAX_DAYS", 92, 1, 366)
 	c.CheckDB = str("DOD_GATE_CHECK_DB", "")
+
+	c.PusinganDays = num("DOD_GATE_PUSINGAN_DAYS", 10, 1, 90)
+	c.PusinganDaysBU = map[string]int{}
+	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
+		for _, part := range strings.Split(m, ",") {
+			bu, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+			bu = strings.ToUpper(strings.TrimSpace(bu))
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if !ok || bu == "" || err != nil || n < 1 || n > 90 {
+				bad("DOD_GATE_PUSINGAN_DAYS_BU", "format: KODE-BU=hari (1–90), dipisah koma, mis. SAM-1=14")
+				continue
+			}
+			c.PusinganDaysBU[bu] = n
+		}
+	}
 
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)

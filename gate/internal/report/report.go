@@ -66,8 +66,10 @@ type Result struct {
 	Columns []Column `json:"columns"`
 	Rows    []Row    `json:"rows"`
 	// Groups: subtotals per afdeling (when the report groups by it), in row order.
-	Groups []Group  `json:"groups,omitempty"`
-	Total  Row      `json:"total"`
+	Groups []Group `json:"groups,omitempty"`
+	// Summary: the columns of the total and group rows when they differ from the Sum columns of Columns.
+	Summary []Column `json:"summary,omitempty"`
+	Total   Row      `json:"total"`
 	Notes  []string `json:"notes,omitempty"`
 }
 

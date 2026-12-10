@@ -212,6 +212,7 @@ func (s *Server) runReport(w http.ResponseWriter, r *http.Request) {
 		"groups":  res.Groups,
 		"total":   res.Total,
 		"notes":   res.Notes,
+		"summary": res.Summary,
 		"page":    map[string]int{"page": page, "pageSize": size, "totalRows": total},
 		"period":  map[string]string{"from": p.From.Format(time.DateOnly), "to": p.To.Format(time.DateOnly)},
 		"meta":    map[string]any{"database": dbName, "target": s.target(dbName), "durationMs": ms, "cached": hit},
