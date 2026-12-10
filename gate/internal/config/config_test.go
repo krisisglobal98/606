@@ -1,0 +1,86 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+var base = map[string]string{
+	"DOD_GATE_KEY":         strings.Repeat("k", 40),
+	"DOD_GATE_PG_USER":     "dodmin",
+	"DOD_GATE_PG_PASSWORD": "pw",
+}
+
+func with(extra map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+func TestDefaults(t *testing.T) {
+	c, err := Parse(env(base), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != "127.0.0.1:8182" || c.PT.Addr() != "127.0.0.1:5432" || c.MasterDB != "dor_apims_master" || c.DBPrefix != "dor_apims_" {
+		t.Fatalf("defaults: %+v", c)
+	}
+	if c.PoolPerDB != 3 || c.MaxConns != 60 || c.StatementTimeout != 30*time.Second || c.LockTimeout != 2*time.Second || c.Cache != 60*time.Second || c.MaxDays != 92 {
+		t.Fatalf("limits: %+v", c)
+	}
+	// The master falls back to the PT server and account.
+	if c.Master.Addr() != c.PT.Addr() || c.Master.User != "dodmin" || c.Master.Password != "pw" {
+		t.Fatalf("master fallback: %+v", c.Master)
+	}
+}
+
+func TestMasterAndHostMapSeparate(t *testing.T) {
+	c, err := Parse(env(with(map[string]string{
+		"DOD_GATE_MASTER_PG_HOST": "10.0.0.9", "DOD_GATE_MASTER_PG_PORT": "6432",
+		"DOD_GATE_MASTER_PG_USER": "orgread", "DOD_GATE_MASTER_PG_PASSWORD": "pw2",
+		"DOD_GATE_DB_HOST_MAP": "dor_apims_sam=10.0.0.5:5433, dor_apims_ams=10.0.0.6",
+	})), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Master.Addr() != "10.0.0.9:6432" || c.Master.User != "orgread" || c.Master.Password != "pw2" {
+		t.Fatalf("master: %+v", c.Master)
+	}
+	if c.HostFor("dor_apims_sam") != "10.0.0.5:5433" || c.HostFor("dor_apims_ams") != "10.0.0.6:5432" || c.HostFor("dor_apims_x") != "127.0.0.1:5432" {
+		t.Fatalf("host map: %v", c.HostMap)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	for name, extra := range map[string]map[string]string{
+		"short key":             {"DOD_GATE_KEY": "short"},
+		"public listen":         {"DOD_GATE_LISTEN": "0.0.0.0:8182"},
+		"superuser":             {"DOD_GATE_PG_USER": "postgres"},
+		"no password":           {"DOD_GATE_PG_PASSWORD": ""},
+		"master user no pw":     {"DOD_GATE_MASTER_PG_USER": "other"},
+		"bad sslmode":           {"DOD_GATE_PG_SSLMODE": "maybe"},
+		"bad timeout":           {"DOD_GATE_STATEMENT_TIMEOUT": "forever"},
+		"bad host map":          {"DOD_GATE_DB_HOST_MAP": "dor_apims_sam"},
+		"too many conns/db":     {"DOD_GATE_POOL_PER_DB": "50"},
+		"max days out of range": {"DOD_GATE_MAX_DAYS": "1000"},
+	} {
+		if _, err := Parse(env(with(extra)), "x"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestErrorsNeverShowThePassword(t *testing.T) {
+	_, err := Parse(env(with(map[string]string{"DOD_GATE_PG_PASSWORD": "s3cr3t-value", "DOD_GATE_KEY": "x"})), "x")
+	if err == nil || strings.Contains(err.Error(), "s3cr3t-value") {
+		t.Fatalf("error: %v", err)
+	}
+}

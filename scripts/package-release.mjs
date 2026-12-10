@@ -8,6 +8,7 @@
 // The zip holds what the server runs, never secrets or dependencies:
 //   dist/             frontend build (with web.config)        server/      DOD API source, package*.json, migrations, scripts
 //   deploy/windows/   install / update / rollback / verify scripts            RELEASE.json   version, commit, build time
+//   gate/dod-gate.exe DOPIMS report reader (gate/, Go; docs/DOD_GATE.md)
 // node_modules is installed on the server (`npm ci --omit=dev`), never shipped in the zip.
 import { execFileSync, execSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -48,6 +49,19 @@ if (reactIn.length !== 1 || !reactIn[0].startsWith('react-')) fail(`React harus 
 const stage = join(root, 'release', name)
 rmSync(stage, { recursive: true, force: true })
 mkdirSync(stage, { recursive: true })
+
+// dod-gate (gate/, Go): one static Windows executable, built here so the server needs no Go (docs/DOD_GATE.md).
+const goExe = process.env.GO_EXE || (existsSync('D:/tools/go/bin/go.exe') ? 'D:/tools/go/bin/go.exe' : 'go')
+const gateEnv = { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' }
+if (!args.has('--skip-checks')) {
+  console.log('>> dod-gate tests')
+  execFileSync(goExe, ['vet', './...'], { cwd: join(root, 'gate'), stdio: 'inherit', env: gateEnv })
+  execFileSync(goExe, ['test', './...'], { cwd: join(root, 'gate'), stdio: 'inherit', env: gateEnv })
+}
+console.log('>> build dod-gate')
+mkdirSync(join(stage, 'gate'), { recursive: true })
+execFileSync(goExe, ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(stage, 'gate', 'dod-gate.exe'), './cmd/dod-gate'], { cwd: join(root, 'gate'), stdio: 'inherit', env: gateEnv })
+if (!existsSync(join(stage, 'gate', 'dod-gate.exe'))) fail('gate/dod-gate.exe tidak terbentuk.')
 const copy = (from, to = from, filter = () => true) => cpSync(join(root, from), join(stage, to), { recursive: true, filter: (src) => filter(src.slice(root.length + 1).split(/[\\/]/).join('/')) })
 const SKIP = /(^|\/)(node_modules|\.DS_Store|\.env(\..*)?|data|coverage)(\/|$)/
 copy('dist')

@@ -122,12 +122,24 @@ export interface Config {
     /** Application role of an account created on its first DOPIMS sign-in (never admin). */
     defaultRole: 'viewer' | 'analyst' | 'publisher'
   } | null
+  /** dod-gate, the reader of DOPIMS transaction databases (docs/DOD_GATE.md); null = Laporan DOPIMS off. */
+  gate: { url: string; key: string; timeoutMs: number } | null
 }
 
 /** An http(s) URL without user name or password; null when it is not one. */
 function httpUrl(raw: string): URL | null {
   const u = URL.canParse(raw) ? new URL(raw) : null
   return u && (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password ? u : null
+}
+
+function gateConfig(b: { DOD_GATE_URL: string; DOD_GATE_KEY: string; DOD_GATE_TIMEOUT_MS: number }): Config['gate'] {
+  if (!b.DOD_GATE_URL) return null
+  const u = httpUrl(b.DOD_GATE_URL)
+  if (!u || u.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) || u.pathname !== '/' || u.search || u.hash) {
+    throw new ConfigError('DOD_GATE_URL harus alamat dod-gate di server ini tanpa path, mis. http://127.0.0.1:8182.')
+  }
+  if (b.DOD_GATE_KEY.length < 32) throw new ConfigError('DOD_GATE_KEY minimal 32 karakter acak, sama dengan DOD_GATE_KEY di konfigurasi dod-gate.')
+  return { url: u.origin, key: b.DOD_GATE_KEY, timeoutMs: b.DOD_GATE_TIMEOUT_MS }
 }
 
 function ssoPimsConfig(b: {
@@ -259,6 +271,11 @@ const Base = z.object({
   DOD_SSO_PIMS_TIMEOUT_MS: int(5_000, 500, 30_000),
   /** Role of accounts created on first DOPIMS sign-in; an admin may change it later in Settings › Pengguna. */
   DOD_SSO_PIMS_DEFAULT_ROLE: z.enum(['viewer', 'analyst', 'publisher'], { message: 'DOD_SSO_PIMS_DEFAULT_ROLE: viewer, analyst atau publisher (admin tidak boleh)' }).default('viewer'),
+  /** dod-gate on this server (loopback only), e.g. http://127.0.0.1:8182; empty = Laporan DOPIMS off. */
+  DOD_GATE_URL: str(''),
+  DOD_GATE_KEY: z.string().default(''),
+  /** Longer than dod-gate's statement timeout (30 s), so its own timeout message reaches the user. */
+  DOD_GATE_TIMEOUT_MS: int(45_000, 1_000, 300_000),
 })
 
 const optInt = (min = 0, max = Number.MAX_SAFE_INTEGER) => z.coerce.number().int().min(min).max(max).optional()
@@ -439,6 +456,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     skippedConnections,
     production: (b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB) ? { database: b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB } : null,
     ssoPims: ssoPimsConfig(b),
+    gate: gateConfig(b),
   }
 }
 

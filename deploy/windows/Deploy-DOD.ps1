@@ -87,6 +87,52 @@ if (-not $SkipNpm) {
 }
 Ok 'Dependency API terpasang.'
 
+# ---- 2b. dod-gate configuration (docs/DOD_GATE.md). <Root>\config\gate.env is made once from dod.env's DOD_DB_*
+#          (the gate reads the DOPIMS databases with the same account until it gets its own); DOD_GATE_URL and
+#          DOD_GATE_KEY are added to dod.env when missing. One key, kept in both files. Values are never printed.
+$gateExe = Join-Path $rel 'gate\dod-gate.exe'
+$gateCfg = Join-Path $Root 'config\gate.env'
+$gateOn = Test-Path $gateExe
+if (-not $gateOn) { Warn 'Rilis ini tanpa gate\dod-gate.exe: Laporan DOPIMS tidak aktif.' }
+else {
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  $gateMap = if (Test-Path $gateCfg) { Read-EnvFile $gateCfg } else { @{} }
+  $key = if ($gateMap['DOD_GATE_KEY']) { $gateMap['DOD_GATE_KEY'] } elseif ($envMap['DOD_GATE_KEY']) { $envMap['DOD_GATE_KEY'] } else {
+    $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); -join ($bytes | ForEach-Object { $_.ToString('x2') })
+  }
+  if (-not (Test-Path $gateCfg)) {
+    $ssl = if ($envMap['DOD_DB_SSL'] -eq 'true') { 'require' } else { 'disable' }
+    $dbPort = if ($envMap['DOD_DB_PORT']) { $envMap['DOD_DB_PORT'] } else { '5432' }
+    $lines = @(
+      '# dod-gate (docs/DOD_GATE.md). Dibuat oleh Deploy-DOD.ps1 dari DOD_DB_* di dod.env; boleh diubah (akun sendiri, DOD_GATE_MASTER_PG_*, DOD_GATE_DB_HOST_MAP).',
+      "DOD_GATE_LISTEN=127.0.0.1:$($script:GatePort)",
+      "DOD_GATE_KEY=$key",
+      "DOD_GATE_PG_HOST=$($envMap['DOD_DB_HOST'])",
+      "DOD_GATE_PG_PORT=$dbPort",
+      "DOD_GATE_PG_USER=$($envMap['DOD_DB_USER'])",
+      "DOD_GATE_PG_PASSWORD=$($envMap['DOD_DB_PASSWORD'])",
+      "DOD_GATE_PG_SSLMODE=$ssl"
+    )
+    if ($envMap['DOD_DB_MASTER_NAME']) { $lines += "DOD_GATE_MASTER_DB=$($envMap['DOD_DB_MASTER_NAME'])" }
+    [IO.File]::WriteAllText($gateCfg, (($lines -join "`r`n") + "`r`n"), $utf8)
+    $lines = $null
+    Ok "Konfigurasi dod-gate dibuat: $gateCfg (akses mengikuti folder config)."
+  }
+  $add = @()
+  if (-not $envMap['DOD_GATE_URL']) { $add += "DOD_GATE_URL=http://127.0.0.1:$($script:GatePort)" }
+  if (-not $envMap['DOD_GATE_KEY']) { $add += "DOD_GATE_KEY=$key" }
+  if ($add.Count) {
+    $raw = [IO.File]::ReadAllText($cfg)
+    $lead = if ($raw.Length -and -not $raw.EndsWith("`n")) { "`r`n" } else { '' }
+    [IO.File]::AppendAllText($cfg, $lead + '# dod-gate (Laporan DOPIMS), ditambahkan oleh Deploy-DOD.ps1' + "`r`n" + (($add -join "`r`n") + "`r`n"), $utf8)
+    $raw = $null
+    Ok "dod.env dilengkapi: $((($add | ForEach-Object { ($_ -split '=')[0] }) -join ', '))."
+  }
+  $key = $null; $add = $null
+  & $gateExe config -env $gateCfg
+  if ($LASTEXITCODE -ne 0) { Warn "Konfigurasi dod-gate ditolak (pesan di atas, $gateCfg); Laporan DOPIMS tidak aktif."; $gateOn = $false }
+}
+
 # ---- 3. Configuration check with the new release's code (parses dod.env exactly as the API will; nothing is written)
 Push-Location (Join-Path $rel 'server')
 try {
@@ -143,6 +189,39 @@ if (-not (Wait-Health -Port $port -Seconds 120)) {
   Fail 'Instalasi pertama gagal start; periksa log dan dod.env.'
 }
 Ok "DOD API sehat di 127.0.0.1:$port ($name)."
+
+# ---- 5b. dod-gate service (NSSM): <Root>\current\gate\dod-gate.exe serve -env <Root>\config\gate.env, loopback only.
+#          A gate that does not come up is reported and leaves the API running: only the DOPIMS reports are affected.
+if ($gateOn) {
+  $gs = $script:GateServiceName
+  if (-not (Get-Service -Name $gs -ErrorAction SilentlyContinue)) { Info "Memasang service $gs ..."; & $nssmExe install $gs (Join-Path $Root 'current\gate\dod-gate.exe') | Out-Null }
+  else { Stop-Service -Name $gs -Force -ErrorAction SilentlyContinue; (Get-Service $gs).WaitForStatus('Stopped', '00:00:30') }
+  $gateSettings = @(
+    @('Application', (Join-Path $Root 'current\gate\dod-gate.exe')),
+    @('AppParameters', "serve -env $gateCfg"),
+    @('AppDirectory', (Join-Path $Root 'current\gate')),
+    @('DisplayName', 'DOD Minimal Gate (Laporan DOPIMS)'),
+    @('Description', 'Pembaca database DOPIMS untuk Laporan DOPIMS di DOD Minimal (read-only, 127.0.0.1). Dikelola oleh deploy\windows\Deploy-DOD.ps1.'),
+    @('Start', 'SERVICE_AUTO_START'),
+    @('AppStdout', (Join-Path $logs 'dodmin-gate.log')),
+    @('AppStderr', (Join-Path $logs 'dodmin-gate.err.log')),
+    @('AppRotateFiles', '1'), @('AppRotateOnline', '1'), @('AppRotateBytes', '10485760'),
+    @('AppStopMethodConsole', '15000'),
+    @('AppExit', 'Default', 'Restart'), @('AppRestartDelay', '5000')
+  )
+  $gateOk = $true
+  foreach ($s in $gateSettings) { & $nssmExe set $gs @s | Out-Null; if ($LASTEXITCODE -ne 0) { Warn "nssm set $gs $($s[0]) gagal."; $gateOk = $false } }
+  $change = Get-CimInstance Win32_Service -Filter "Name='$gs'" | Invoke-CimMethod -MethodName Change -Arguments @{ StartName = $ServiceAccount; StartPassword = '' }
+  if ($change.ReturnValue -ne 0) { Warn "Akun service $gs tidak bisa dipasang (Win32_Service.Change = $($change.ReturnValue))."; $gateOk = $false }
+  if ($gateOk) {
+    Start-Service -Name $gs -ErrorAction SilentlyContinue
+    $up = $false; $deadline = (Get-Date).AddSeconds(45)
+    while (-not $up -and (Get-Date) -lt $deadline) {
+      try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$($script:GatePort)/health"; $up = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+    }
+    if ($up) { Ok "dod-gate sehat di 127.0.0.1:$($script:GatePort)." } else { Warn "dod-gate tidak sehat dalam 45 detik; Laporan DOPIMS menjawab 'tidak tersedia'. Lihat $logs\dodmin-gate.err.log dan $gateCfg (docs/DOD_GATE.md)." }
+  }
+}
 
 # ---- 6. IIS (once with -ConfigureIis; later runs leave the sites as the administrator keeps them)
 Import-Module WebAdministration

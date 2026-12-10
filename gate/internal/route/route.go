@@ -1,0 +1,292 @@
+// Package route maps a business unit to the PT database that holds its transactions, and keeps the master data the
+// reports label rows with (afdeling, blocks, holidays). Everything comes from the organization master
+// (dor_apims_master), read-only, and is cached for a fixed time. ms_tenant is never read: the database of a company
+// is DBPrefix + lower(companyAlias), and it must exist (fail-closed).
+package route
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ErrUnknownBU: the id is not an active business unit of the master.
+var ErrUnknownBU = errors.New("BU tidak dikenal di master DOPIMS")
+
+// ErrNoDatabase: the company of the BU has no PT database (fail-closed).
+var ErrNoDatabase = errors.New("BU tidak tersedia: perusahaannya tidak punya database transaksi")
+
+// Runner runs fn in a read-only transaction on a database (db.Pools.ReadOnly).
+type Runner func(ctx context.Context, db string, fn func(pgx.Tx) error) error
+
+type Division struct {
+	ID         int64  `json:"id"`         // ms_businessunitdivision.id (the afdeling key of transactions)
+	DivisionID int64  `json:"divisionId"` // ms_division.id (what a DOD afdeling-level scope names)
+	Code       string `json:"code"`
+	Name       string `json:"name"`
+}
+
+type Block struct {
+	ID              int64   `json:"id"`
+	Code            string  `json:"code"`
+	Name            string  `json:"name"`
+	DivisionID      int64   `json:"-"` // ms_businessunitdivision.id when known
+	PlantedHa       float64 `json:"-"`
+	ProductiveStand int64   `json:"-"`
+}
+
+// Unit is one business unit with its database and master data.
+type Unit struct {
+	ID        int64  `json:"id"`
+	Code      string `json:"code"`
+	Name      string `json:"name"`
+	CompanyID int64  `json:"companyId"`
+	Database  string `json:"database"`
+
+	Divisions []Division `json:"-"`
+	divByID   map[int64]Division
+	Blocks    map[int64]Block   `json:"-"`
+	Holidays  map[string]string `json:"-"` // YYYY-MM-DD → name (BU-wide or national)
+	loaded    time.Time
+}
+
+func (u *Unit) Division(id int64) (Division, bool) { d, ok := u.divByID[id]; return d, ok }
+
+// DivisionIDs: every ms_businessunitdivision id of the BU (the transaction filter).
+func (u *Unit) DivisionIDs() []int64 {
+	out := make([]int64, len(u.Divisions))
+	for i, d := range u.Divisions {
+		out[i] = d.ID
+	}
+	return out
+}
+
+var aliasRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
+// DatabaseName is the PT database of a company alias, or "" when the alias cannot name one.
+func DatabaseName(prefix, alias string) string {
+	a := strings.TrimSpace(alias)
+	if !aliasRe.MatchString(a) {
+		return ""
+	}
+	return prefix + strings.ToLower(a)
+}
+
+type Router struct {
+	run      Runner
+	masterDB string
+	prefix   string
+	ttl      time.Duration
+	// exists reports whether a PT database exists (pg_database on its server); nil: assume it does.
+	exists func(ctx context.Context, db string) (bool, error)
+
+	mu     sync.Mutex
+	units  map[int64]*Unit
+	list   []UnitInfo
+	listAt time.Time
+}
+
+// UnitInfo: an active BU whose company has a PT database.
+type UnitInfo struct {
+	ID       string `json:"id"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+	Database string `json:"database"`
+}
+
+// Units lists the active BUs that have a PT database (cached for ttl). hasDB tells which databases exist.
+func (r *Router) Units(ctx context.Context, hasDB func(ctx context.Context, names []string) (map[string]bool, error)) ([]UnitInfo, error) {
+	r.mu.Lock()
+	if r.list != nil && time.Since(r.listAt) < r.ttl {
+		defer r.mu.Unlock()
+		return r.list, nil
+	}
+	r.mu.Unlock()
+	var all []UnitInfo
+	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT b.id::text, b.code, b.name, COALESCE(c."companyAlias", '')
+			FROM ms_businessunit b JOIN ms_company c ON c.id = b.company_id
+			WHERE b.is_deleted = false AND b.is_active AND c.is_deleted = false ORDER BY b.code`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var u UnitInfo
+			var alias string
+			if err := rows.Scan(&u.ID, &u.Code, &u.Name, &alias); err != nil {
+				return err
+			}
+			if u.Database = DatabaseName(r.prefix, alias); u.Database != "" {
+				all = append(all, u)
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, u := range all {
+		names[u.Database] = true
+	}
+	list := make([]string, 0, len(names))
+	for n := range names {
+		list = append(list, n)
+	}
+	ok, err := hasDB(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	out := []UnitInfo{}
+	for _, u := range all {
+		if ok[u.Database] {
+			out = append(out, u)
+		}
+	}
+	r.mu.Lock()
+	r.list, r.listAt = out, time.Now()
+	r.mu.Unlock()
+	return out, nil
+}
+
+func New(run Runner, masterDB, prefix string, ttl time.Duration, exists func(context.Context, string) (bool, error)) *Router {
+	return &Router{run: run, masterDB: masterDB, prefix: prefix, ttl: ttl, exists: exists, units: map[int64]*Unit{}}
+}
+
+// Unit returns the BU with its database and master data (cached for ttl).
+func (r *Router) Unit(ctx context.Context, id int64) (*Unit, error) {
+	r.mu.Lock()
+	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl {
+		r.mu.Unlock()
+		return u, nil
+	}
+	r.mu.Unlock()
+
+	u, err := r.load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.units[id] = u
+	r.mu.Unlock()
+	return u, nil
+}
+
+// UnitByCode finds an active BU by its code (for the check command).
+func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
+	var id int64
+	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM ms_businessunit WHERE lower(code) = lower($1) AND is_deleted = false ORDER BY is_active DESC LIMIT 1`, code).Scan(&id)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUnknownBU
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.Unit(ctx, id)
+}
+
+func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
+	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, loaded: time.Now()}
+	var alias *string
+	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
+			FROM ms_businessunit b JOIN ms_company c ON c.id = b.company_id
+			WHERE b.id = $1 AND b.is_deleted = false`, id).Scan(&u.Code, &u.Name, &u.CompanyID, &alias)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrUnknownBU
+		}
+		if err != nil {
+			return err
+		}
+		// Afdeling of the BU: every ms_businessunitdivision row (also inactive ones: old transactions keep their id).
+		rows, err := tx.Query(ctx, `SELECT bd.id, COALESCE(bd.division_id, 0), COALESCE(d.code, ''), COALESCE(d.name, '')
+			FROM ms_businessunitdivision bd LEFT JOIN ms_division d ON d.id = bd.division_id
+			WHERE bd.businessunit_id = $1 ORDER BY d.code NULLS LAST, bd.id`, id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var d Division
+			if err := rows.Scan(&d.ID, &d.DivisionID, &d.Code, &d.Name); err != nil {
+				return err
+			}
+			u.Divisions = append(u.Divisions, d)
+			u.divByID[d.ID] = d
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, ''), COALESCE(name, ''), COALESCE(businessunitdivision_id, 0),
+				COALESCE(planted_hectarage, 0)::float8, COALESCE(productive_stand, 0)
+			FROM ms_block WHERE businessunit_id = $1`, id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var b Block
+			if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.DivisionID, &b.PlantedHa, &b.ProductiveStand); err != nil {
+				return err
+			}
+			// The master holds some blocks twice under one id; the first row wins.
+			if _, dup := u.Blocks[b.ID]; !dup {
+				u.Blocks[b.ID] = b
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT to_char(date, 'YYYY-MM-DD'), COALESCE(name, '')
+			FROM ms_holiday WHERE is_deleted = false AND COALESCE(is_active, true)
+			  AND (businessunit_id = $1 OR businessunit_id IS NULL) AND date IS NOT NULL`, id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var d, n string
+			if err := rows.Scan(&d, &n); err != nil {
+				return err
+			}
+			u.Holidays[d] = n
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if alias != nil {
+		u.Database = DatabaseName(r.prefix, *alias)
+	}
+	if u.Database == "" {
+		return nil, ErrNoDatabase
+	}
+	if r.exists != nil {
+		ok, err := r.exists(ctx, u.Database)
+		if err != nil {
+			return nil, fmt.Errorf("cek database %s: %w", u.Database, err)
+		}
+		if !ok {
+			return nil, ErrNoDatabase
+		}
+	}
+	return u, nil
+}
+
+// NewUnitForTest builds a Unit without the master (tests of reports and the server).
+func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
+	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, loaded: time.Now()}
+	for _, d := range divisions {
+		u.divByID[d.ID] = d
+	}
+	if u.Blocks == nil {
+		u.Blocks = map[int64]Block{}
+	}
+	return u
+}

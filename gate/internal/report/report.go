@@ -1,0 +1,168 @@
+// Package report holds the reports of dod-gate. One report is one piece of code for every business unit: the BU,
+// the period and an optional afdeling are its parameters. Filtering, SUM/COUNT/GROUP BY run in SQL; labels, ratios
+// and flags are added in Go. Reports read DOPIMS results as they are (premi, payroll, HK are never recomputed).
+package report
+
+import (
+	"context"
+	"math"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"dod/gate/internal/route"
+)
+
+// Need is a table a report reads and the columns it uses; a missing one disables the report with this message.
+type Need struct {
+	Schema  string
+	Table   string
+	Columns []string
+}
+
+type Params struct {
+	From     time.Time // first day, inclusive
+	To       time.Time // last day, inclusive
+	Division int64     // ms_businessunitdivision.id; 0 = every afdeling of the BU
+	// Only: when the user's scope is afdeling-level, the ms_businessunitdivision ids they may see (set by the server).
+	Only []int64
+}
+
+// ToExclusive is the day after To, for transdate < $to.
+func (p Params) ToExclusive() time.Time { return p.To.AddDate(0, 0, 1) }
+
+// DivisionIDs is the afdeling filter: the chosen one, else every afdeling of the BU.
+func (p Params) DivisionIDs(u *route.Unit) []int64 {
+	if p.Division != 0 {
+		return []int64{p.Division}
+	}
+	if len(p.Only) > 0 {
+		return p.Only
+	}
+	return u.DivisionIDs()
+}
+
+type Column struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Type     string `json:"type"` // date | text | int | num
+	Unit     string `json:"unit,omitempty"`
+	Decimals int    `json:"decimals,omitempty"`
+	// Sum: the column is added up in subtotals and the total.
+	Sum bool `json:"sum,omitempty"`
+}
+
+type Row map[string]any
+
+type Group struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Total Row    `json:"total"`
+	Rows  int    `json:"rows"`
+}
+
+type Result struct {
+	Columns []Column `json:"columns"`
+	Rows    []Row    `json:"rows"`
+	// Groups: subtotals per afdeling (when the report groups by it), in row order.
+	Groups []Group  `json:"groups,omitempty"`
+	Total  Row      `json:"total"`
+	Notes  []string `json:"notes,omitempty"`
+}
+
+type Report interface {
+	ID() string
+	Name() string
+	Module() string
+	Description() string
+	// MaxDays: the longest period one request may ask for.
+	MaxDays() int
+	Needs() []Need
+	Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Result, error)
+}
+
+// Registry: every report, by id.
+type Registry struct {
+	list []Report
+	byID map[string]Report
+}
+
+func NewRegistry(rs ...Report) *Registry {
+	g := &Registry{byID: map[string]Report{}}
+	for _, r := range rs {
+		g.list = append(g.list, r)
+		g.byID[r.ID()] = r
+	}
+	return g
+}
+
+func (g *Registry) All() []Report { return g.list }
+
+func (g *Registry) Get(id string) (Report, bool) { r, ok := g.byID[id]; return r, ok }
+
+// Needs of every report, for the check command.
+func (g *Registry) Needs() []Need {
+	var out []Need
+	for _, r := range g.list {
+		out = append(out, r.Needs()...)
+	}
+	return out
+}
+
+// Round keeps n decimals (float sums of numeric values otherwise show 0.30000000000000004).
+func Round(v float64, n int) float64 {
+	p := math.Pow(10, float64(n))
+	return math.Round(v*p) / p
+}
+
+// Totals adds up the Sum columns of rows, optionally grouped by a key column (in first-seen order).
+func Totals(cols []Column, rows []Row, groupKey, groupLabel string) (Row, []Group) {
+	add := func(t Row, r Row) {
+		for _, c := range cols {
+			if !c.Sum {
+				continue
+			}
+			switch v := r[c.ID].(type) {
+			case int64:
+				x, _ := t[c.ID].(int64)
+				t[c.ID] = x + v
+			case float64:
+				x, _ := t[c.ID].(float64)
+				t[c.ID] = x + v
+			}
+		}
+	}
+	total := Row{}
+	var groups []Group
+	idx := map[string]int{}
+	for _, r := range rows {
+		add(total, r)
+		if groupKey == "" {
+			continue
+		}
+		k, _ := r[groupKey].(string)
+		i, ok := idx[k]
+		if !ok {
+			i = len(groups)
+			idx[k] = i
+			lbl, _ := r[groupLabel].(string)
+			groups = append(groups, Group{Key: k, Label: lbl, Total: Row{}})
+		}
+		add(groups[i].Total, r)
+		groups[i].Rows++
+	}
+	roundRow := func(t Row) {
+		for _, c := range cols {
+			if v, ok := t[c.ID].(float64); ok {
+				t[c.ID] = Round(v, 6)
+			}
+		}
+	}
+	roundRow(total)
+	for i := range groups {
+		roundRow(groups[i].Total)
+	}
+	sort.SliceStable(groups, func(a, b int) bool { return groups[a].Label < groups[b].Label })
+	return total, groups
+}

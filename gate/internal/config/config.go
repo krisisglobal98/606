@@ -1,0 +1,225 @@
+// Package config reads the dod-gate settings: an env file (DOD_GATE_ENV_FILE, or -env), with the process
+// environment taking precedence. Credentials are kept here and never logged or printed; Target() describes where
+// the gate points without them.
+package config
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Server is one PostgreSQL server and account.
+type Server struct {
+	Host     string
+	Port     int
+	User     string
+	Password string
+	SSLMode  string
+}
+
+// Addr is host:port, without the account.
+func (s Server) Addr() string { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
+
+type Config struct {
+	Listen string
+	Key    string
+
+	// PT databases (dor_apims_<alias>) and the organization master; the master falls back to PT values.
+	PT       Server
+	Master   Server
+	MasterDB string
+	DBPrefix string
+	// HostMap moves single databases to another host:port (a replica, a test server), same account.
+	HostMap map[string]string
+
+	PoolPerDB        int32
+	MaxConns         int
+	PoolIdle         time.Duration
+	StatementTimeout time.Duration
+	LockTimeout      time.Duration
+	Cache            time.Duration
+	MaxDays          int
+	CheckDB          string
+
+	File string // the env file read, for messages
+}
+
+// Load reads the env file named by path (empty: DOD_GATE_ENV_FILE, else gate.env next to the program) and the
+// process environment.
+func Load(path string, getenv func(string) string, exeDir string) (*Config, error) {
+	if path == "" {
+		path = getenv("DOD_GATE_ENV_FILE")
+	}
+	if path == "" {
+		path = exeDir + string(os.PathSeparator) + "gate.env"
+	}
+	file, err := readEnvFile(path)
+	if err != nil {
+		return nil, err
+	}
+	get := func(k string) string {
+		if v := getenv(k); v != "" {
+			return v
+		}
+		return file[k]
+	}
+	return Parse(get, path)
+}
+
+func readEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("file konfigurasi %s tidak bisa dibuka: %w", path, err)
+	}
+	defer f.Close()
+	out := map[string]string{}
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\uFEFF"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("%s baris %d: bukan NAMA=nilai", path, n)
+		}
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && (v[0] == '"' && v[len(v)-1] == '"' || v[0] == '\'' && v[len(v)-1] == '\'') {
+			v = v[1 : len(v)-1]
+		}
+		out[strings.TrimSpace(k)] = v
+	}
+	return out, sc.Err()
+}
+
+// Parse builds the configuration from a lookup function; every problem is reported at once.
+func Parse(get func(string) string, file string) (*Config, error) {
+	var errs []error
+	bad := func(k, why string) { errs = append(errs, fmt.Errorf("%s: %s", k, why)) }
+	str := func(k, def string) string {
+		if v := strings.TrimSpace(get(k)); v != "" {
+			return v
+		}
+		return def
+	}
+	num := func(k string, def, lo, hi int) int {
+		v := str(k, "")
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < lo || n > hi {
+			bad(k, fmt.Sprintf("harus angka %d–%d", lo, hi))
+			return def
+		}
+		return n
+	}
+	dur := func(k string, def, lo, hi time.Duration) time.Duration {
+		v := str(k, "")
+		if v == "" {
+			return def
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d < lo || d > hi {
+			bad(k, fmt.Sprintf("harus durasi %s–%s, mis. 30s", lo, hi))
+			return def
+		}
+		return d
+	}
+	ssl := func(k, def string) string {
+		v := str(k, def)
+		switch v {
+		case "disable", "prefer", "require", "verify-ca", "verify-full":
+		default:
+			bad(k, "harus disable, prefer, require, verify-ca atau verify-full")
+		}
+		return v
+	}
+
+	c := &Config{File: file}
+	c.Listen = str("DOD_GATE_LISTEN", "127.0.0.1:8182")
+	if host, _, err := net.SplitHostPort(c.Listen); err != nil {
+		bad("DOD_GATE_LISTEN", "harus host:port")
+	} else if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		bad("DOD_GATE_LISTEN", "dod-gate hanya boleh mendengar di loopback (127.0.0.1); DOD API yang menjadi pintunya")
+	}
+	c.Key = str("DOD_GATE_KEY", "")
+	if len(c.Key) < 32 {
+		bad("DOD_GATE_KEY", "wajib, minimal 32 karakter acak (sama dengan DOD_GATE_KEY di DOD API)")
+	}
+
+	c.PT = Server{
+		Host:     str("DOD_GATE_PG_HOST", "127.0.0.1"),
+		Port:     num("DOD_GATE_PG_PORT", 5432, 1, 65535),
+		User:     str("DOD_GATE_PG_USER", ""),
+		Password: get("DOD_GATE_PG_PASSWORD"),
+		SSLMode:  ssl("DOD_GATE_PG_SSLMODE", "disable"),
+	}
+	if c.PT.User == "" || c.PT.Password == "" {
+		bad("DOD_GATE_PG_USER/DOD_GATE_PG_PASSWORD", "wajib (akun baca database PT)")
+	}
+	if strings.EqualFold(c.PT.User, "postgres") {
+		bad("DOD_GATE_PG_USER", "tidak boleh superuser postgres")
+	}
+	c.Master = Server{
+		Host:     str("DOD_GATE_MASTER_PG_HOST", c.PT.Host),
+		Port:     num("DOD_GATE_MASTER_PG_PORT", c.PT.Port, 1, 65535),
+		User:     str("DOD_GATE_MASTER_PG_USER", c.PT.User),
+		Password: c.PT.Password,
+		SSLMode:  ssl("DOD_GATE_MASTER_PG_SSLMODE", c.PT.SSLMode),
+	}
+	if p := get("DOD_GATE_MASTER_PG_PASSWORD"); p != "" {
+		c.Master.Password = p
+	} else if c.Master.User != c.PT.User {
+		bad("DOD_GATE_MASTER_PG_PASSWORD", "wajib bila DOD_GATE_MASTER_PG_USER berbeda dari DOD_GATE_PG_USER")
+	}
+	if strings.EqualFold(c.Master.User, "postgres") {
+		bad("DOD_GATE_MASTER_PG_USER", "tidak boleh superuser postgres")
+	}
+	c.MasterDB = str("DOD_GATE_MASTER_DB", "dor_apims_master")
+	c.DBPrefix = str("DOD_GATE_DB_PREFIX", "dor_apims_")
+
+	c.HostMap = map[string]string{}
+	if m := str("DOD_GATE_DB_HOST_MAP", ""); m != "" {
+		for _, part := range strings.Split(m, ",") {
+			db, addr, ok := strings.Cut(strings.TrimSpace(part), "=")
+			db, addr = strings.TrimSpace(db), strings.TrimSpace(addr)
+			if !ok || db == "" || addr == "" {
+				bad("DOD_GATE_DB_HOST_MAP", "format: db=host:port, dipisah koma")
+				continue
+			}
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				addr = net.JoinHostPort(addr, strconv.Itoa(c.PT.Port))
+			}
+			c.HostMap[db] = addr
+		}
+	}
+
+	c.PoolPerDB = int32(num("DOD_GATE_POOL_PER_DB", 3, 1, 10))
+	c.MaxConns = num("DOD_GATE_MAX_CONNS", 60, 1, 400)
+	c.PoolIdle = dur("DOD_GATE_POOL_IDLE", 2*time.Minute, 10*time.Second, time.Hour)
+	c.StatementTimeout = dur("DOD_GATE_STATEMENT_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute)
+	c.LockTimeout = dur("DOD_GATE_LOCK_TIMEOUT", 2*time.Second, 100*time.Millisecond, time.Minute)
+	c.Cache = time.Duration(num("DOD_GATE_CACHE_SECONDS", 60, 0, 600)) * time.Second
+	c.MaxDays = num("DOD_GATE_MAX_DAYS", 92, 1, 366)
+	c.CheckDB = str("DOD_GATE_CHECK_DB", "")
+
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+// HostFor is the server address of a database: the host map first, else the PT server.
+func (c *Config) HostFor(db string) string {
+	if a, ok := c.HostMap[db]; ok {
+		return a
+	}
+	return c.PT.Addr()
+}

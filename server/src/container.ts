@@ -36,6 +36,7 @@ import { ProfileService } from './profile/profileService.ts'
 import { UnitSources } from './profile/unitSource.ts'
 import { QueryLog } from './log/queryLog.ts'
 import { UserService } from './users/userService.ts'
+import { DopimsReportService } from './dopimsReports/dopimsReportService.ts'
 
 /** API version reported by /api/health: the one in server/package.json. */
 const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
@@ -73,7 +74,8 @@ export function createContainer(config: Config, log: Logger) {
   const companyDb = new CompanyDbMap(profile, db)
   const profileOps = new ProfileOps(profile, profileUnits, db, companyDb, blockBudget)
   const vehicleEtl = new VehicleEtl(profile, profileUnits, companyDb, db)
-  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, filterValues, analytics, auth, access, loginLimiter, pimsSso, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl }
+  const dopimsReports = new DopimsReportService(config, { scopeFor: (u) => dataAccess.scopeFor(u), denied: (u, c, t) => dataAccess.denied(u, c, t), record: (m) => queryLog.record(m) }, log)
+  return { version: VERSION, config, log, db, queryLog, sources, meta, query, dw, datasets, orgMaster, dataAccess, resultCache, filterValues, analytics, auth, access, loginLimiter, pimsSso, categories, savedReports, blockBudget, users, profile, profileUnits, profileOps, companyDb, vehicleEtl, dopimsReports }
 }
 
 export type Container = ReturnType<typeof createContainer>

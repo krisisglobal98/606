@@ -26,6 +26,7 @@ Browser ──HTTP(S)──▶ IIS site "DODMIN"  (D:\DODMinimal\current\dist, w
                        └── lainnya ──file statis / SPA fallback ke index.html
 DODMIN-API ──▶ PostgreSQL: dod_application_sit (+ database opsional di server yang sama)
            ──▶ sumber data warehouse baca-saja (mis. APIMS_REPORT)
+           ──▶ service DODMIN-GATE http://127.0.0.1:8182 (gate\dod-gate.exe, NSSM) ──▶ database DOPIMS, baca-saja (docs/DOD_GATE.md)
 ```
 
 Folder di server (dibuat oleh `Deploy-DOD.ps1`; `-Root` default `D:\DODMinimal`, tanpa spasi):
@@ -35,7 +36,8 @@ Folder di server (dibuat oleh `Deploy-DOD.ps1`; `-Root` default `D:\DODMinimal`,
 | `releases\dodmin-<versi>-<commit>\` | Satu folder per rilis: `dist\`, `server\` (+ `node_modules`), `templates\`, `deploy\windows\`. Tiga rilis terakhir disimpan |
 | `current\` | *Junction* ke rilis aktif. Situs IIS dan service selalu memakai path ini, jadi update dan rollback cukup memindahkan junction |
 | `config\dod.env` | Konfigurasi production, di luar rilis. Hanya Administrators, SYSTEM, dan akun service yang bisa membaca |
-| `logs\` | `dodmin-api.log` / `dodmin-api.err.log`, dirotasi tiap 10 MB |
+| `config\gate.env` | Konfigurasi dod-gate (Laporan DOPIMS), dibuat sekali dari `DOD_DB_*` oleh `Deploy-DOD.ps1`; akses sama dengan dod.env (docs/DOD_GATE.md) |
+| `logs\` | `dodmin-api.log` / `dodmin-api.err.log`, `dodmin-gate.log` / `dodmin-gate.err.log`, dirotasi tiap 10 MB |
 
 ## 2. Prasyarat server
 

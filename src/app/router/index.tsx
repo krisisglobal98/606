@@ -21,6 +21,7 @@ const CategoriesPage = lazy(() => import('@/pages/data/Dataset/CategoriesPage'))
 const WarehouseDatasetPage = lazy(() => import('@/pages/data/Warehouse/WarehouseDatasetPage'))
 const ReportLayout = lazy(() => import('@/pages/report/ReportLayout'))
 const OperationalReportsPage = lazy(() => import('@/pages/report/Operational/OperationalReportsPage'))
+const DopimsReportsPage = lazy(() => import('@/pages/report/Dopims/DopimsReportsPage'))
 const PermissionsPage = lazy(() => import('@/pages/Settings/permissions/PermissionsPage'))
 const QueryLogPage = lazy(() => import('@/pages/Settings/queryLog/QueryLogPage'))
 
@@ -71,6 +72,7 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <IndexRedirect items={REPORT_TABS} /> },
               { path: 'operasional', element: m('report.operasional', <OperationalReportsPage />) },
+              { path: 'dopims', element: m('report.dopims', <DopimsReportsPage />) },
               // Removed: Laporan PDF (reports, templates, Blast, history, recipients, settings). Old links land on Laporan Operasional.
               ...['reports/*', 'templates/*', 'blast', 'history', 'recipients', 'settings'].map((path) => ({ path, element: <Navigate to="/report/operasional" replace /> })),
             ],

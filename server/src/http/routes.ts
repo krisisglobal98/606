@@ -19,6 +19,7 @@ import { GridRequestSchema, GridService } from '../analytics/gridService.ts'
 import { CategoryInputSchema, CategoryPatchSchema } from '../categories/categoryService.ts'
 import { CreateDatasetSchema, UpdateDatasetSchema, type DatasetRecord } from '../datasets/datasetService.ts'
 import { registerReportRoutes } from '../reports/routes.ts'
+import { registerDopimsReportRoutes } from '../dopimsReports/routes.ts'
 import { registerUserRoutes } from '../users/routes.ts'
 import { registerProfileRoutes } from '../profile/routes.ts'
 import { registerAccessRoutes } from '../access/routes.ts'
@@ -150,6 +151,7 @@ const SsoRedeem = z.object({ ticket: z.string().min(20).max(200), takeOver: z.bo
 export function registerRoutes(app: FastifyInstance, k: Container) {
   registerAccessRoutes(app, k)
   registerReportRoutes(app, k)
+  registerDopimsReportRoutes(app, k)
   registerUserRoutes(app, k)
   registerProfileRoutes(app, k)
   const grid = new GridService(k.datasets, k.query, k.config, k.dataAccess, k.resultCache)

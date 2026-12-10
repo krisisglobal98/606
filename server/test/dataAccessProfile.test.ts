@@ -150,6 +150,8 @@ describe('route inventory', () => {
     'POST /api/dw/analytics/query', 'POST /api/dw/analytics/grid', 'GET /api/dw/datasets/:id/values', 'GET /api/dw/catalog', 'GET /api/dw/catalog/:id',
     'GET /api/profile/units', 'GET /api/profile/blocks', 'GET /api/profile/blocks/:id', 'GET /api/profile/blocks/:id/ops/:tab',
     'GET /api/profile/vehicles', 'GET /api/profile/vehicles/:id', 'GET /api/profile/vehicles/:id/ops', 'PUT /api/profile/vehicles/:id/card', 'PUT /api/profile/vehicles/:id/costs/:period',
+    // Laporan DOPIMS (dopimsReports/): the BU list, afdeling and every run follow the caller's scope (profileFilter).
+    'GET /api/dopims-reports/units', 'GET /api/dopims-reports/units/:bu/afdeling', 'POST /api/dopims-reports/:id/run',
   ]
   // Routes without report data (metadata, configuration, identity) or for dataset owners only (admin/analyst).
   const NO_REPORT_DATA = [
@@ -165,6 +167,7 @@ describe('route inventory', () => {
     'GET /api/users', 'GET /api/users/:id', 'POST /api/users', 'PUT /api/users/:id', 'GET /api/users/:id/access', 'PUT /api/users/:id/access',
     'GET /api/org/options', 'GET /api/org/status', 'POST /api/org/reload', 'GET /api/profile/status', 'GET /api/profile/vehicles/groups',
     'GET /api/access/menus', 'PUT /api/access/menus', 'POST /api/access/menus/reset',
+    'GET /api/dopims-reports',
   ]
   test('every API route is classified (a new route fails this test until reviewed)', async () => {
     const config = { ...accessConfig(), api: { trustedProxies: [], corsOrigin: null } } as never

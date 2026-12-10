@@ -12,6 +12,7 @@ export const KIND_LABELS: Record<string, string> = {
   'dataset.filter_values': tr('Bangun nilai filter'),
   health: tr('Cek kesehatan sumber'),
   'test.ping': tr('Uji koneksi sumber'),
+  'dopims.report': tr('Laporan DOPIMS (dod-gate)'),
 }
 const METADATA: Record<string, string> = {
   schemas: tr('skema'),

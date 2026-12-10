@@ -12,3 +12,6 @@ dist
 
 # Windows / IIS release packages (scripts/package-release.mjs)
 /release/
+
+# dod-gate builds (scripts/package-release.mjs puts the exe in the release zip)
+/gate/*.exe

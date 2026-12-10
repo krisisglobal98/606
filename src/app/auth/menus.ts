@@ -14,8 +14,11 @@ export const MENU_PATHS: { id: string; path: string }[] = [
 ]
 
 /** Sub-menus of the modules, in tab order. */
-/** Report has one sub-menu: Laporan Operasional (Laporan PDF was removed). */
-export const REPORT_TABS = [{ id: 'report.operasional', path: '/report/operasional' }]
+/** Report: Laporan Operasional (saved Analisis layouts) and Laporan DOPIMS (live from DOPIMS through dod-gate). */
+export const REPORT_TABS = [
+  { id: 'report.operasional', path: '/report/operasional', label: 'Laporan Operasional' },
+  { id: 'report.dopims', path: '/report/dopims', label: 'Laporan DOPIMS' },
+]
 /** Data has one sub-menu: Set Data (datasets and categories). Connections are set in the server's .env. */
 export const DATA_TABS = [{ id: 'data.dataset', path: '/data/dataset' }]
 

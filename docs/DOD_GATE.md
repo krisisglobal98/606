@@ -1,0 +1,147 @@
+# dod-gate: Laporan DOPIMS
+
+dod-gate is a small Go service (`gate/`). It reads the DOPIMS PT databases for the **Laporan DOPIMS** page in DOD
+(menu Laporan → Laporan DOPIMS). It reads them in real time and only reads. It adds nothing to the DOPIMS databases:
+no views, no tables, no functions. The indexes and GRANTs it uses are created by the DOPIMS team (see
+`docs/sql/dod_gate/`).
+
+```
+Browser ──▶ IIS :8100 ──▶ DOD API 127.0.0.1:8181 ──▶ dod-gate 127.0.0.1:8182 ──▶ PostgreSQL DOPIMS
+                          (session, menu, data scope,      (X-DOD-Gate-Key,          dor_apims_master + dor_apims_<pt>
+                           query log)                       read-only transactions)
+```
+
+- The browser never talks to dod-gate directly. The DOD API checks the sign-in, the `report.dopims` menu and the
+  user's data scope before it calls the gate.
+- The gate:
+  - listens on loopback only;
+  - requires the `X-DOD-Gate-Key` header, which must equal `DOD_GATE_KEY` in both config files;
+  - refuses any listen address that is not loopback.
+
+## Data rules (owner decisions, 10 Dec 2026)
+
+| Rule | Detail |
+|---|---|
+| **Read only** | Every query runs in a `READ ONLY` transaction with a `statement_timeout` (default 30 s) and a `lock_timeout` (2 s). The connection opens with `default_transaction_read_only=on` and `application_name=dod-gate`. |
+| **One BU per report** | Routing goes BU → `ms_businessunit.company_id` → `ms_company."companyAlias"` → database `dor_apims_<alias>`. If the database does not exist, the BU is refused (`BU_UNAVAILABLE`). `ms_tenant` is not read. |
+| **Afdeling** | Filtered by `businessunitdivision_id` (all `ms_businessunitdivision` rows of the BU). |
+| **Data scope** | **Whole BU:** all afdeling.<br>**Division grants:** only those afdeling.<br>**Rayon or ownership only:** refused with an explanation (fail-closed). |
+| **Period** | At most 92 days per run. Restan looks back 14 days. |
+| **DOPIMS results are not recomputed** | Premi, payroll, PPh and HK are read as DOPIMS stores them. |
+| **BJR** | Uses the block's BJR for the month. If that month has none, the last earlier month is used and the row is marked "BJR bulan YYYY-MM". |
+| **Load** | **Per PT database:** a pool of at most 3 connections; an idle pool closes.<br>**Whole gate:** at most 60 connections.<br>**Cache:** results are cached for 60 s per (report, BU, period, afdeling, scope). |
+
+## Reports
+
+| id | Report | Status |
+|---|---|---|
+| `panen-harian` | Produksi Panen Harian: tiket, janjang, brondolan, BJR, kg estimasi per date / afdeling / block | Validated by DOPIMS (SAM-1, Nov 2026: 575/575 rows identical) |
+
+Each new report is added only after DOPIMS has validated it on SAM-1, Nov 2026 (total, per afdeling, CSV).
+
+## Configuration
+
+### dod-gate: `<Root>\config\gate.env`
+
+On the server: `D:\DODMinimal\config\gate.env`. In development you choose the file with `-env` or
+`DOD_GATE_ENV_FILE`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `DOD_GATE_LISTEN` | (required) | Loopback address, e.g. `127.0.0.1:8182`. |
+| `DOD_GATE_KEY` | (required, ≥ 32 characters) | Must equal `DOD_GATE_KEY` in dod.env. |
+| `DOD_GATE_PG_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_SSLMODE` | — / 5432 / — / — / disable | PostgreSQL server of the PT databases. The user `postgres` is refused. |
+| `DOD_GATE_MASTER_PG_*` | same as `DOD_GATE_PG_*` | Use these only when `dor_apims_master` is on another server. |
+| `DOD_GATE_MASTER_DB` | `dor_apims_master` | Name of the master database. |
+| `DOD_GATE_DB_HOST_MAP` | — | Puts one PT database on another server, e.g. `dor_apims_sam=10.0.0.5:5432`. |
+| `DOD_GATE_DB_PREFIX` | `dor_apims_` | Prefix of the PT database names. |
+| `DOD_GATE_POOL_PER_DB` | 3 (1–10) | Connections per PT database. |
+| `DOD_GATE_MAX_CONNS` | 60 | Connections for the whole gate. |
+| `DOD_GATE_POOL_IDLE` | 2m | How long an unused connection stays open. |
+| `DOD_GATE_STATEMENT_TIMEOUT` / `DOD_GATE_LOCK_TIMEOUT` | 30s / 2s | Query time limits. |
+| `DOD_GATE_CACHE_SECONDS` | 60 | How long a result is cached. |
+| `DOD_GATE_MAX_DAYS` | 92 | Upper limit of the period, for all reports. |
+| `DOD_GATE_CHECK_DB` | — | Optional: a PT database whose columns and indexes are checked at startup. |
+
+For now the gate uses the DOD database account (`DOD_DB_USER`). This is the owner's decision until a dedicated
+account (`dodgate_ro`) exists. To move to its own account, change only `DOD_GATE_PG_USER` and
+`DOD_GATE_PG_PASSWORD`, then restart `DODMIN-GATE`. The account needs:
+
+- `SELECT` on the tables in `docs/sql/dod_gate/batch1_grant.sql`;
+- `USAGE` on their schemas.
+
+### DOD API: `dod.env`
+
+| Key | Meaning |
+|---|---|
+| `DOD_GATE_URL` | `http://127.0.0.1:8182`. Only a loopback address is accepted. If it is empty, the Laporan DOPIMS page shows "belum diaktifkan". |
+| `DOD_GATE_KEY` | The same key as in gate.env. |
+| `DOD_GATE_TIMEOUT_MS` | Default 45000. |
+
+## Deploy
+
+`deploy\windows\Deploy-DOD.ps1` handles dod-gate together with the API. Every release zip contains
+`gate\dod-gate.exe`, built by `scripts/package-release.mjs` with Go (`GO_EXE`, or `D:\tools\go\bin\go.exe`).
+The server does not need Go.
+
+1. **First time only:** creates `config\gate.env` from `DOD_DB_*` in dod.env, with a new random key and listen
+   address 127.0.0.1:8182.
+2. **If missing:** adds `DOD_GATE_URL` and `DOD_GATE_KEY` to dod.env. No value is ever printed. Both files stay
+   readable only by Administrators, SYSTEM and the service account.
+3. **Config check:** runs `dod-gate.exe config -env gate.env`, which checks the configuration without connecting
+   to a database.
+4. **After the API is healthy:** installs or updates the NSSM service **DODMIN-GATE**, which runs
+   `<Root>\current\gate\dod-gate.exe serve -env <Root>\config\gate.env` as LocalService, writes
+   `logs\dodmin-gate.log`, starts the service and waits for `/health`.
+
+If the gate fails, the script shows a warning and **does not** roll back the API. Only the DOPIMS reports are
+affected; they answer "tidak tersedia".
+
+## Operations
+
+```powershell
+# Health (no credentials; shows the target host:port and the pools)
+Invoke-RestMethod http://127.0.0.1:8182/health
+
+# Routing, column and index check for one BU (read-only; e.g. after DOPIMS changes its schema)
+D:\DODMinimal\current\gate\dod-gate.exe check -env D:\DODMinimal\config\gate.env -bu SAM-1
+
+Restart-Service DODMIN-GATE
+```
+
+Every report run appears in **Pengaturan → Log Query** with type "Laporan DOPIMS (dod-gate)". The gate also writes
+one JSON line per run to `dodmin-gate.log`.
+
+## Error codes
+
+| Code | Meaning for the user |
+|---|---|
+| `PERIOD_TOO_LONG` / `PERIOD_INVALID` | Shorten or fix the period (at most 92 days). |
+| `BU_UNKNOWN` / `BU_UNAVAILABLE` | The BU was not found in DOPIMS, or its PT database does not exist. |
+| `AFDELING_OUT_OF_SCOPE` / `OUT_OF_SCOPE` | Outside the user's data scope (Pengaturan → Akses Data). |
+| `REPORT_TIMEOUT` | The query took longer than 30 s. Shorten the period or choose one afdeling. |
+| `SOURCE_UNAVAILABLE` | A column or table is missing, or `SELECT` permission is missing in the DOPIMS database. Run `dod-gate check`. |
+| `GATE_BUSY` | All 60 connections are in use. Try again shortly. |
+| `GATE_DISABLED` / `GATE_UNAVAILABLE` | `DOD_GATE_URL` is empty, or DODMIN-GATE is not running or has a different key. |
+
+## Development
+
+```bash
+cd gate
+D:/tools/go/bin/go.exe test ./...
+D:/tools/go/bin/go.exe run ./cmd/dod-gate serve -env %USERPROFILE%\.dod\gate.local.env   # dev: 127.0.0.1:8192
+```
+
+The Go code is in these packages:
+
+| Package | Contents |
+|---|---|
+| `internal/config` | Configuration |
+| `internal/db` | Read-only pools |
+| `internal/route` | BU → database, afdeling, blocks, holidays |
+| `internal/schema` | Column and index check |
+| `internal/report` | Reports |
+| `internal/server` | HTTP |
+
+A new report implements `report.Report`: its id, columns, `MaxDays`, the tables and columns it needs, and `Run`. It
+is registered in `cmd/dod-gate/main.go`.

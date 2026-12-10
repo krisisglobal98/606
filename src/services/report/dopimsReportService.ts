@@ -1,0 +1,66 @@
+import { requestJson } from '@/services/api/apiClient'
+import { tr } from '@/i18n'
+
+/** Laporan DOPIMS: reports read live from DOPIMS by dod-gate, through the DOD API (/api/dopims-reports). */
+export interface DopimsReportInfo {
+  id: string
+  name: string
+  module: string
+  description: string
+  maxDays: number
+}
+
+export interface DopimsUnit {
+  id: string
+  code: string
+  name: string
+  /** Only some afdeling of this BU are in the user's scope. */
+  partial: boolean
+}
+
+export interface DopimsAfdeling {
+  id: string
+  divisionId: string
+  code: string
+  name: string
+}
+
+export interface DopimsColumn {
+  id: string
+  label: string
+  type: 'date' | 'text' | 'int' | 'num'
+  unit?: string
+  decimals?: number
+  sum?: boolean
+}
+
+export type DopimsRow = Record<string, string | number | null>
+
+export interface DopimsResult {
+  report: DopimsReportInfo
+  columns: DopimsColumn[]
+  rows: DopimsRow[]
+  groups: { key: string; label: string; total: DopimsRow; rows: number }[] | null
+  total: DopimsRow
+  notes: string[] | null
+  page: { page: number; pageSize: number; totalRows: number }
+  period: { from: string; to: string }
+  meta: { database: string; durationMs: number; cached: boolean }
+}
+
+export interface DopimsRunInput {
+  bu: string
+  dateFrom: string
+  dateTo: string
+  afdeling?: string
+  page?: number
+  pageSize?: number
+}
+
+export const dopimsReportService = {
+  list: (signal?: AbortSignal) => requestJson<{ reports: DopimsReportInfo[] }>('/dopims-reports', { signal }),
+  units: (signal?: AbortSignal) => requestJson<{ units: DopimsUnit[] }>('/dopims-reports/units', { signal }),
+  afdeling: (bu: string, signal?: AbortSignal) => requestJson<{ afdeling: DopimsAfdeling[] }>(`/dopims-reports/units/${encodeURIComponent(bu)}/afdeling`, { signal }),
+  run: (id: string, body: DopimsRunInput, signal?: AbortSignal) =>
+    requestJson<DopimsResult>(`/dopims-reports/${encodeURIComponent(id)}/run`, { method: 'POST', body, signal, loadingLabel: tr('Membaca data DOPIMS…') }),
+}
