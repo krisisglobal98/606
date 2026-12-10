@@ -59,8 +59,9 @@ blk AS (
          count(g.harvest_id) AS tiket_grading, COALESCE(sum(h.jjg) FILTER (WHERE g.harvest_id IS NOT NULL), 0) AS jjg_grading
   FROM h LEFT JOIN g ON g.harvest_id = h.id GROUP BY 1, 2, 3
 ), mutu AS (
-  SELECT h.tgl, h.budiv, h.block_id, jsonb_object_agg(x.fid, x.qty) AS mutu
-  FROM (SELECT q.harvest_id, q.fruitquality_id::text AS fid, q.qty FROM q) x JOIN h ON h.id = x.harvest_id
+  SELECT x.tgl, x.budiv, x.block_id, jsonb_object_agg(x.fid, x.qty) AS mutu
+  FROM (SELECT h.tgl, h.budiv, h.block_id, q.fruitquality_id::text AS fid, sum(q.qty) AS qty
+        FROM q JOIN h ON h.id = q.harvest_id GROUP BY 1, 2, 3, 4) x
   GROUP BY 1, 2, 3
 ), ba AS (
   SELECT b.transdate AS tgl, b.block_id, sum(b.hectare) AS ha, sum(b.qty) AS kg_bkm
@@ -258,7 +259,7 @@ func lhpResult(u *route.Unit, raw []lhpRow, hk []lhpHK) *Result {
 		if known && b.Code != "" {
 			blok = b.Code
 		}
-		row := Row{"tgl": x.tgl, "afdeling": afd, "afdeling_id": key, "blok": blok, "luas_blok_ha": nil, "pokok_produktif": nil,
+		row := Row{"tgl": x.tgl, "afdeling": afd, "afdeling_id": key, "blok": blok, "blok_id": strconv.FormatInt(x.block, 10), "luas_blok_ha": nil, "pokok_produktif": nil,
 			"luas_panen_ha": nil, "hk": x.pemanen, "tiket": x.tiket, "tph": x.tph, "janjang": x.jjg, "bjr": nil, "kg_estimasi": nil,
 			"akp_pct": nil, "kg_per_ha": nil, "kg_per_hk": nil, "jjg_per_hk": ratio(float64(x.jjg), float64(x.pemanen)), "ha_per_hk": nil,
 			"brondolan_kg": Round(x.brd, 6), "brondolan_pct": nil, "jjg_grading": x.jjgGrad, "kg_bkm": nilOr(x.kgBKM), "cakupan_grading_pct": pct(float64(x.jjgGrad), float64(x.jjg)),

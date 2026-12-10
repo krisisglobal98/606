@@ -128,7 +128,7 @@ export function aggregate(columns: DopimsColumn[], rows: DopimsRow[]): DopimsRow
  */
 export function buildDrill(columns: DopimsColumn[], rows: DopimsRow[], drill: string[], exact?: Record<string, DopimsRow>): DrillNode[] {
   const build = (subset: DopimsRow[], level: number, prefix: string): DrillNode[] => {
-    const id = drill[level]
+    const id = drill[level]!
     if (level === drill.length - 1) {
       return subset
         .map((r, i) => ({ key: `${prefix}|${String(r[`${id}_id`] ?? r[id] ?? '')}#${i}`, label: String(r[id] ?? '–'), level, values: r, children: [], row: r }))

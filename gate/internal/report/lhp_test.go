@@ -20,6 +20,9 @@ func TestLHPRatiosFromSumsAndDistinctHK(t *testing.T) {
 	}, []lhpHK{{"2026-11-02", 11, 1}, {"2026-11-02", 11, 2}})
 
 	r0 := res.Rows[0]
+	if r0["blok_id"] != "101" {
+		t.Fatalf("blok_id: %v", r0["blok_id"])
+	}
 	if r0["akp_pct"] != 20.0 || r0["kg_estimasi"] != 2600.0 || r0["kg_per_hk"] != 1300.0 || r0["kg_per_ha"] != 520.0 || r0["brondolan_pct"] != 1.0 {
 		t.Fatalf("row ratios: %v", r0)
 	}

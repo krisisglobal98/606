@@ -64,8 +64,9 @@ hb AS (
   ) bj ON true
   GROUP BY 1, 2
 ), mutu AS (
-  SELECT h.tgl, h.emp, jsonb_object_agg(x.fid, x.qty) AS mutu
-  FROM (SELECT q.harvest_id, q.fruitquality_id::text AS fid, sum(q.qty) AS qty FROM q GROUP BY 1, 2) x JOIN h ON h.id = x.harvest_id
+  SELECT x.tgl, x.emp, jsonb_object_agg(x.fid, x.qty) AS mutu
+  FROM (SELECT h.tgl, h.emp, q.fruitquality_id::text AS fid, sum(q.qty) AS qty
+        FROM q JOIN h ON h.id = q.harvest_id GROUP BY 1, 2, 3) x
   GROUP BY 1, 2
 ), ba AS (
   SELECT b.transdate AS tgl, b.employee_workinfo_id AS emp, sum(b.hectare) AS ha, max(b.name) AS name, max(b.nik) AS nik,
