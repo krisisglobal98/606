@@ -5,7 +5,7 @@ import { REPORT_TABS, canOpen } from '@/app/auth/menus'
 import { useAuthStore } from '@/stores/authStore'
 import { tr } from '@/i18n'
 
-/** Report: Laporan Operasional (layouts saved from Analisis) and Laporan DOPIMS (live from DOPIMS). */
+/** Report: Laporan Operasional (layouts saved from Analisis). Laporan DOPIMS has its own menu (/dopims). */
 export default function ReportLayout() {
   const user = useAuthStore((st) => st.user)
   const tabs = REPORT_TABS.filter((t) => canOpen(user, t.id))

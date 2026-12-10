@@ -1,4 +1,4 @@
-/** Report → Laporan DOPIMS (/api/dopims-reports), menu report.dopims (API_RULES). See dopimsReportService.ts. */
+/** Laporan DOPIMS (/api/dopims-reports), menu dopims (API_RULES). See dopimsReportService.ts. */
 import type { FastifyInstance } from 'fastify'
 import type { Container } from '../container.ts'
 import { requireRole } from '../http/server.ts'

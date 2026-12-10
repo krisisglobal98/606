@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { ArrowLeft, BarChart3, ChevronDown, Database, FileText, House, KeyRound, LogOut, Settings as SettingsIcon } from 'lucide-react'
+import { ArrowLeft, BarChart3, ChevronDown, Database, FileText, Sprout, House, KeyRound, LogOut, Settings as SettingsIcon } from 'lucide-react'
 import { Dropdown } from '@/components/common/Dropdown'
 import { LoadingState } from '@/components/common/StateView'
 import { allowedLanding, canOpenModule } from '@/app/auth/menuAccess'
@@ -17,6 +17,7 @@ const NAV: { to: string; menu: string; label: string; Icon: typeof House; roles?
   { to: '/beranda', menu: 'beranda', label: tr('Beranda'), Icon: House },
   { to: '/analisis', menu: 'analisis', label: tr('Analisis'), Icon: BarChart3 },
   { to: '/report', menu: 'report', label: tr('Report'), Icon: FileText },
+  { to: '/dopims', menu: 'dopims', label: tr('Laporan DOPIMS'), Icon: Sprout },
   { to: '/data', menu: 'data', label: tr('Data'), Icon: Database },
   { to: '/settings', menu: 'settings', label: tr('Settings'), Icon: SettingsIcon },
 ]

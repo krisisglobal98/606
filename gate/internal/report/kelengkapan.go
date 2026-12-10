@@ -15,8 +15,9 @@ import (
 
 // Kelengkapan: Kelengkapan Input Harian (lingkup panen). One row per (afdeling, working day): the number of
 // non-deleted rows in trx_harvest (transdate), trx_spb_header (spb_date) and trx_taksasi_header (transdate).
-// Working days are Monday–Saturday minus ms_holiday of the BU or national (owner, 10 Dec 2026). The afdeling are
-// every ms_businessunitdivision row of the BU; a zero is flagged KOSONG.
+// Working days are Monday–Saturday minus ms_holiday of the BU or national (owner, 10 Dec 2026). An afdeling counts
+// when it has at least one active block in ms_block or any input in the period (owner, 10 Dec 2026: office, workshop
+// and other non-harvest afdeling drop out, input is never hidden); a zero is flagged KOSONG.
 type Kelengkapan struct{}
 
 func (Kelengkapan) ID() string     { return "kelengkapan-input" }
@@ -125,7 +126,9 @@ func kelengkapanResult(u *route.Unit, ids []int64, from, to time.Time, raw []kel
 		work[d.Format("2006-01-02")] = true
 	}
 	counts := map[string]int64{} // source|budiv|date
+	hasInput := map[int64]bool{}
 	for _, x := range raw {
+		hasInput[x.budiv] = true
 		if !work[x.tgl] {
 			offDayInput++
 			continue
@@ -133,8 +136,23 @@ func kelengkapanResult(u *route.Unit, ids []int64, from, to time.Time, raw []kel
 		counts[x.source+"|"+strconv.FormatInt(x.budiv, 10)+"|"+x.tgl] += x.n
 	}
 
-	out := make([]Row, 0, len(ids)*len(days))
+	var counted []int64
+	var skipped []string
 	for _, id := range ids {
+		if u.ActiveBlocks(id) > 0 || hasInput[id] {
+			counted = append(counted, id)
+			continue
+		}
+		d, _ := u.Division(id)
+		label := d.Code
+		if label == "" {
+			label = "#" + strconv.FormatInt(id, 10)
+		}
+		skipped = append(skipped, label)
+	}
+	sort.Strings(skipped)
+	out := make([]Row, 0, len(counted)*len(days))
+	for _, id := range counted {
 		d, ok := u.Division(id)
 		key := strconv.FormatInt(id, 10)
 		afd := d.Code
@@ -195,7 +213,7 @@ func kelengkapanResult(u *route.Unit, ids []int64, from, to time.Time, raw []kel
 		return t, n
 	}
 	total, _ := summarize("")
-	total["afdeling_jumlah"] = int64(len(ids))
+	total["afdeling_jumlah"] = int64(len(counted))
 	var groups []Group
 	seen := map[string]bool{}
 	for _, r := range out {
@@ -209,7 +227,10 @@ func kelengkapanResult(u *route.Unit, ids []int64, from, to time.Time, raw []kel
 	}
 	sort.SliceStable(groups, func(a, b int) bool { return groups[a].Label < groups[b].Label })
 
-	notes := []string{fmt.Sprintf("%d hari kerja (Senin–Sabtu, tanpa hari libur) × %d afdeling.", len(days), len(ids))}
+	notes := []string{fmt.Sprintf("%d hari kerja (Senin–Sabtu, tanpa hari libur) × %d afdeling.", len(days), len(counted))}
+	if len(skipped) > 0 {
+		notes = append(notes, fmt.Sprintf("%d afdeling tanpa blok aktif dan tanpa input tidak dihitung: %s.", len(skipped), strings.Join(skipped, ", ")))
+	}
 	if len(holidays) > 0 {
 		notes = append(notes, "Hari libur tidak dihitung: "+strings.Join(holidays, "; ")+".")
 	}

@@ -69,9 +69,9 @@ describe('Laporan DOPIMS (DOD API side)', () => {
     }
   })
 
-  test('the API needs the menu report.dopims', () => {
-    assert.deepEqual(requiredMenus('GET', '/api/dopims-reports'), [['report.dopims']])
-    assert.deepEqual(requiredMenus('POST', '/api/dopims-reports/panen-harian/run'), [['report.dopims']])
+  test('the API needs the menu dopims', () => {
+    assert.deepEqual(requiredMenus('GET', '/api/dopims-reports'), [['dopims']])
+    assert.deepEqual(requiredMenus('POST', '/api/dopims-reports/panen-harian/run'), [['dopims']])
   })
 
   test('BU list follows the scope: unrestricted all, BU grants, afdeling grants (partial), rayon/ownership nothing', async () => {

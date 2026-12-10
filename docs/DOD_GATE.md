@@ -1,7 +1,7 @@
 # dod-gate: Laporan DOPIMS
 
 dod-gate is a small Go service (`gate/`). It reads the DOPIMS PT databases for the **Laporan DOPIMS** page in DOD
-(menu Laporan → Laporan DOPIMS). It reads them in real time and only reads. It adds nothing to the DOPIMS databases:
+(its own menu, Laporan DOPIMS, at /dopims). It reads them in real time and only reads. It adds nothing to the DOPIMS databases:
 no views, no tables, no functions. The indexes and GRANTs it uses are created by the DOPIMS team (see
 `docs/sql/dod_gate/`).
 
@@ -11,7 +11,7 @@ Browser ──▶ IIS :8100 ──▶ DOD API 127.0.0.1:8181 ──▶ dod-gate 
                            query log)                       read-only transactions)
 ```
 
-- The browser never talks to dod-gate directly. The DOD API checks the sign-in, the `report.dopims` menu and the
+- The browser never talks to dod-gate directly. The DOD API checks the sign-in, the `dopims` menu and the
   user's data scope before it calls the gate.
 - The gate:
   - listens on loopback only;

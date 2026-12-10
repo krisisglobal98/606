@@ -34,9 +34,9 @@ export const MENUS: readonly MenuDef[] = [
   m('analisis', 'Analisis', 'Eksplorasi dataset dan grafik', ALL),
   m('analisis.profil-blok', 'Profil Blok', 'Data Profil: profil blok dari data master', ALL, { parent: 'analisis' }),
   m('analisis.kartu-kendaraan', 'Kartu Kendaraan', 'Data Profil: kartu kendaraan dari data master', ALL, { parent: 'analisis' }),
+  m('dopims', 'Laporan DOPIMS', 'Laporan langsung dari data transaksi DOPIMS (panen, SPB, dst.), per BU', ALL),
   m('report', 'Report', 'Laporan Operasional dari halaman Analisis', ALL),
   m('report.operasional', 'Laporan Operasional', 'Layout tersimpan dari halaman Analisis', ALL, { parent: 'report' }),
-  m('report.dopims', 'Laporan DOPIMS', 'Laporan langsung dari data transaksi DOPIMS, per BU', ALL, { parent: 'report' }),
   m('data', 'Data', 'Siklus persiapan data', ALL),
   m('data.dataset', 'Dataset & Kategori', 'Dataset dan kategorinya', ALL, { parent: 'data' }),
   m('settings', 'Settings', 'Profil, tampilan, dan preferensi', ALL, { locked: ADMIN }),
@@ -63,7 +63,7 @@ export const API_RULES: readonly ApiRule[] = [
   r('GET', /^\/api\/saved-reports$/, 'report.operasional'),
   r('WRITE', /^\/api\/saved-reports$/, 'analisis'),
   r('WRITE', /^\/api\/saved-reports\//, 'report.operasional'),
-  r('ANY', /^\/api\/dopims-reports(\/|$)/, 'report.dopims'),
+  r('ANY', /^\/api\/dopims-reports(\/|$)/, 'dopims'),
   // a sub-menu is only allowed together with its parent, so naming the sub-menu covers both
   // connections (names only, from .env) and their tables are read only to build and edit datasets
   r('ANY', /^\/api\/dw\/connections(\/|$)/, 'data.dataset'),

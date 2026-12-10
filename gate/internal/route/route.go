@@ -39,6 +39,7 @@ type Block struct {
 	DivisionID      int64   `json:"-"` // ms_businessunitdivision.id when known
 	PlantedHa       float64 `json:"-"`
 	ProductiveStand int64   `json:"-"`
+	Deleted         bool    `json:"-"` // ms_block.is_deleted
 }
 
 // Unit is one business unit with its database and master data.
@@ -225,18 +226,18 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 			return err
 		}
 		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, ''), COALESCE(name, ''), COALESCE(businessunitdivision_id, 0),
-				COALESCE(planted_hectarage, 0)::float8, COALESCE(productive_stand, 0)
+				COALESCE(planted_hectarage, 0)::float8, COALESCE(productive_stand, 0), COALESCE(is_deleted, false)
 			FROM ms_block WHERE businessunit_id = $1`, id)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var b Block
-			if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.DivisionID, &b.PlantedHa, &b.ProductiveStand); err != nil {
+			if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.DivisionID, &b.PlantedHa, &b.ProductiveStand, &b.Deleted); err != nil {
 				return err
 			}
-			// The master holds some blocks twice under one id; the first row wins.
-			if _, dup := u.Blocks[b.ID]; !dup {
+			// The master holds some blocks twice under one id; the first row wins, an active one over a deleted one.
+			if old, dup := u.Blocks[b.ID]; !dup || (old.Deleted && !b.Deleted) {
 				u.Blocks[b.ID] = b
 			}
 		}
@@ -280,6 +281,17 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 }
 
 // NewUnitForTest builds a Unit without the master (tests of reports and the server).
+// ActiveBlocks counts the non-deleted blocks of one afdeling (ms_businessunitdivision.id).
+func (u *Unit) ActiveBlocks(budiv int64) int {
+	n := 0
+	for _, b := range u.Blocks {
+		if b.DivisionID == budiv && !b.Deleted {
+			n++
+		}
+	}
+	return n
+}
+
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, loaded: time.Now()}
 	for _, d := range divisions {

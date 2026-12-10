@@ -1,7 +1,7 @@
 /**
- * Report → Laporan DOPIMS (docs/DOD_GATE.md): reports read live from the DOPIMS transaction databases by dod-gate.
+ * Laporan DOPIMS (docs/DOD_GATE.md): reports read live from the DOPIMS transaction databases by dod-gate.
  *
- *   Browser ─▶ DOD API (session, menu report.dopims, BU scope, audit, query log) ─▶ dod-gate (127.0.0.1, key) ─▶ DOPIMS
+ *   Browser ─▶ DOD API (session, menu dopims, BU scope, audit, query log) ─▶ dod-gate (127.0.0.1, key) ─▶ DOPIMS
  *
  * DOD API is the only door: the user's data access scope decides which BUs and afdeling they may ask for, and only
  * one BU per request. A BU-wide grant gives the whole BU; an afdeling-level grant gives those afdeling only (sent to

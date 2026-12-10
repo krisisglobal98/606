@@ -72,11 +72,13 @@ export const router = createBrowserRouter([
             children: [
               { index: true, element: <IndexRedirect items={REPORT_TABS} /> },
               { path: 'operasional', element: m('report.operasional', <OperationalReportsPage />) },
-              { path: 'dopims', element: m('report.dopims', <DopimsReportsPage />) },
+              // Laporan DOPIMS moved to its own menu (/dopims).
+              { path: 'dopims', element: <Navigate to="/dopims" replace /> },
               // Removed: Laporan PDF (reports, templates, Blast, history, recipients, settings). Old links land on Laporan Operasional.
               ...['reports/*', 'templates/*', 'blast', 'history', 'recipients', 'settings'].map((path) => ({ path, element: <Navigate to="/report/operasional" replace /> })),
             ],
           },
+          { path: '/dopims', element: m('dopims', <DopimsReportsPage />) },
           { path: '/settings', element: m('settings', <SettingsPage />) },
           // Administrators only (the pages and the API both check the role).
           { path: '/settings/users', element: m('settings.users', <UsersPage />) },
