@@ -36,7 +36,8 @@ Browser ──▶ IIS :8100 ──▶ DOD API 127.0.0.1:8181 ──▶ dod-gate 
 | id | Report | Status |
 |---|---|---|
 | `panen-harian` | Produksi Panen Harian: tiket, janjang, brondolan, BJR, kg estimasi per date / afdeling / block | Validated by DOPIMS (SAM-1, Nov 2026: 575/575 rows identical) |
-| `pusingan-panen` | Pusingan Panen: one row per (block, harvest date); interval = days since the block's previous harvest date (looked for up to 90 days before the period); MERAH when the interval is above the threshold. Summary: rows, blocks, average and maximum interval, MERAH count | Awaiting DOPIMS validation |
+| `pusingan-panen` | Pusingan Panen: one row per (block, harvest date); interval = days since the block's previous harvest date (looked for up to 90 days before the period); MERAH when the interval is above the threshold. Summary: rows, blocks, average and maximum interval, MERAH count | Validated by DOPIMS (SAM-1, Nov 2026: 575/575 rows identical) |
+| `kelengkapan-input` | Kelengkapan Input Harian: per afdeling (every `ms_businessunitdivision` row of the BU) per working day (Monday–Saturday minus `ms_holiday` of the BU or national), the number of non-deleted rows in `trx_harvest` (transdate), `trx_spb_header` (spb_date) and `trx_taksasi_header` (transdate); a zero is flagged KOSONG | Awaiting DOPIMS validation |
 
 Each new report is added only after DOPIMS has validated it on SAM-1, Nov 2026 (total, per afdeling, CSV).
 
