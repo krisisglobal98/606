@@ -517,6 +517,7 @@ export const en: Record<string, string> = {
   "Tautan masuk dari DOPIMS sudah tidak berlaku atau sudah dipakai. Buka lagi DOD dari menu DOPIMS.": "The sign-in link from DOPIMS has expired or was already used. Open DOD again from the DOPIMS menu.",
   "Akun DOD Anda sedang tidak aktif atau tidak lagi terhubung dengan akun DOPIMS. Hubungi admin DOD.": "Your DOD account is inactive or no longer linked to your DOPIMS account. Contact the DOD administrator.",
   "Kembali ke DOPIMS": "Back to DOPIMS",
+  "Akses data akun Anda mengikuti DOPIMS, dan DOPIMS belum mengirim cakupan data (grup, region, perusahaan, BU, afdeling) akun ini ke DOD. Hubungi admin DOPIMS, lalu buka DOD lagi dari DOPIMS.": "Your data access follows DOPIMS, and DOPIMS has not sent this account's data scope (group, region, company, BU, division) to DOD yet. Contact a DOPIMS admin, then open DOD again from DOPIMS.",
   "Masuk dengan akun DOD": "Sign in with a DOD account",
   "Akun DOPIMS dibuat otomatis saat pertama kali masuk dari DOPIMS (issuer dopims, external subject = user id DOPIMS); akses datanya mengikuti DOPIMS.": "DOPIMS accounts are created automatically on their first sign-in from DOPIMS (issuer dopims, external subject = the DOPIMS user id); their data access follows DOPIMS.",
   "Akses data akun ini mengikuti DOPIMS: diperbarui otomatis setiap kali pengguna masuk dari DOPIMS. Ubah cakupannya di DOPIMS, bukan di sini.": "This account's data access follows DOPIMS: it is updated automatically each time the user signs in from DOPIMS. Change the scope in DOPIMS, not here.",

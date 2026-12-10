@@ -108,8 +108,11 @@ export class PimsSso {
     const subject = person.subject
     // The organization master is read before the transaction: no lock is held while it loads.
     const mapped = await this.scope.fromPims(person.access)
-    const returnUrl = this.returnUrl(body.data.return_url)
-    if (body.data.return_url && !returnUrl) this.log.warn('sso ticket: return_url not on DOD_SSO_PIMS_RETURN_ORIGINS, ignored')
+    const given = this.returnUrl(body.data.return_url)
+    if (body.data.return_url && !given) this.log.warn('sso ticket: return_url not on DOD_SSO_PIMS_RETURN_ORIGINS, ignored')
+    // A session opened from DOPIMS always has a way back (it replaces Keluar): DOPIMS's own page, else its first origin.
+    const first = cfg.returnOrigins[0]
+    const returnUrl = given ?? (first ? `${first}/` : null)
     try {
       const identity: SsoIdentity = { issuer: PIMS_ISSUER, subject, username: person.username, name: person.name }
       const meta = { rows: person.access.length, skipped: mapped.skipped }

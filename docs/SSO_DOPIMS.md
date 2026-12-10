@@ -54,7 +54,7 @@ API menolak start bila `ENABLED=true` tetapi isian lain tidak lengkap atau tidak
 ## Akun otomatis
 
 - **Saat pertama masuk dari DOPIMS:** akun DOD dibuat dengan username DOPIMS, nama `fullname`, peran `DOD_SSO_PIMS_DEFAULT_ROLE`, identity issuer `dopims`, dan external subject = `userid` DOPIMS.
-- **Username bentrok:** kalau username itu sudah dipakai akun DOD lokal, akun baru memakai `<username>@dopims`. Akun lokal tidak pernah diambil alih berdasarkan nama.
+- **Username tidak pernah diubah (keputusan owner 10 Des):** username DOD = username DOPIMS persis, tanpa akhiran. Kalau username itu sudah dipakai akun DOD lain (huruf besar/kecil tidak dibedakan), masuk ditolak dengan `PIMS_USERNAME_TAKEN`; akun lokal tidak pernah diambil alih berdasarkan nama. Admin DOD menyelesaikannya: nonaktifkan dan ganti nama akun lokal yang bentrok, lalu user masuk lagi dari DOPIMS. Username DOPIMS yang tidak memenuhi aturan DOD (3–64 karakter: huruf, angka, `.`, `_`, `@`, `-`) ditolak dengan `PIMS_USERNAME_INVALID`.
 - **Password:** acak dan tidak pernah ditampilkan. Akun ini hanya bisa masuk lewat DOPIMS.
 - **Masuk berikutnya:** nama diperbarui dari DOPIMS. Peran yang diubah admin DOD tetap.
 - **Akun dinonaktifkan admin DOD:** ditolak dengan `DOD_ACCOUNT_INACTIVE`, dan aksesnya tidak disinkron.
@@ -104,7 +104,8 @@ Setiap baris menjadi satu assignment DOD pada **level terdalam** yang diisi (`se
 | ticket | 401 | `PIMS_TOKEN_INVALID` | Token DOPIMS tidak ada, kedaluwarsa, sudah logout atau di-kick (ValidateSession 401/403) |
 | ticket | 403 | `PIMS_ACCOUNT_INACTIVE` | `is_active` DOPIMS bukan `true` |
 | ticket | 403 | `DOD_ACCOUNT_INACTIVE` | Akun DOD dinonaktifkan admin DOD |
-| ticket | 409 | `PIMS_USERNAME_TAKEN` | Username dan `<username>@dopims` sudah dipakai akun DOD lain |
+| ticket | 409 | `PIMS_USERNAME_TAKEN` | Username DOPIMS sudah dipakai akun DOD lain (username tidak pernah diubah) |
+| ticket | 409 | `PIMS_USERNAME_INVALID` | Username DOPIMS tidak memenuhi aturan username DOD |
 | ticket | 503 | `ORG_MASTER_UNAVAILABLE` | Master organisasi PIMS tidak terjangkau, akses tidak bisa disinkron |
 | ticket | 502 | `PIMS_UNAVAILABLE` | ValidateSession tidak terjangkau, lambat, atau jawabannya tidak dikenali, termasuk tanpa `access` (rinciannya hanya di log server) |
 | redeem | 400 | `SSO_TICKET_INVALID` | Tiket kedaluwarsa, sudah dipakai, atau tidak dikenal |

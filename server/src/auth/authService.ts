@@ -182,21 +182,17 @@ export class AuthService {
 
   /**
    * First DOPIMS sign-in: the DOD account is created from the DOPIMS identity (no manual mapping). Username = the
-   * DOPIMS username; if a DOD account already has it, `<username>@dopims` (an existing account is never taken over
-   * by name). The password is random and never shown: the account signs in only through DOPIMS.
+   * DOPIMS username exactly, never altered (owner's decision 10 Dec): a username DOD cannot hold, or one a DOD account
+   * already has, is refused (an existing account is never taken over by name, nor is a suffix added). The password is
+   * random and never shown: the account signs in only through DOPIMS.
    */
   private async provision(client: pg.PoolClient, identity: SsoIdentity, role: Role) {
-    const base = (identity.username ?? '').trim().replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 56)
-    const candidates = base.length >= 3 ? [base, `${base}@dopims`] : [`pims.${identity.subject}`.slice(0, 64)]
-    let username: string | null = null
-    for (const c of candidates) {
-      const taken = await client.query('SELECT 1 FROM dor_user WHERE lower(username) = lower($1)', [c])
-      if (!taken.rowCount) {
-        username = c
-        break
-      }
+    const username = (identity.username ?? '').trim()
+    if (!/^[A-Za-z0-9._@-]{3,64}$/.test(username)) {
+      throw new AppError(409, 'PIMS_USERNAME_INVALID', 'Akun DOD untuk Anda tidak dapat dibuat karena username DOPIMS Anda tidak dapat dipakai di DOD (3–64 karakter: huruf, angka, titik, garis bawah, @ atau -). Hubungi admin DOD.')
     }
-    if (!username) throw new AppError(409, 'PIMS_USERNAME_TAKEN', 'Akun DOD untuk Anda tidak dapat dibuat karena username Anda sudah dipakai di DOD. Hubungi admin DOD.')
+    const taken = await client.query('SELECT 1 FROM dor_user WHERE lower(username) = lower($1)', [username])
+    if (taken.rowCount) throw new AppError(409, 'PIMS_USERNAME_TAKEN', 'Akun DOD untuk Anda tidak dapat dibuat karena username Anda sudah dipakai akun lain di DOD. Hubungi admin DOD.')
     const name = (identity.name ?? '').trim().slice(0, 120) || username
     const r = await client.query<{ id: string }>(
       'INSERT INTO dor_user (username, name, role, identity_issuer, external_subject, active, password_hash) VALUES ($1,$2,$3,$4,$5,true,$6) RETURNING id',

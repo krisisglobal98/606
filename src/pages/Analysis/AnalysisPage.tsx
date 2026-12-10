@@ -5,6 +5,7 @@ import { DatasetBrowser } from './DatasetBrowser'
 import { KpiSkeleton, KpiTile } from '@/components/analytics/KpiTile'
 import { Card } from '@/components/common/Card'
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateView'
+import { deniedText } from '@/app/auth/accessDenied'
 import { useResource } from '@/hooks/useResource'
 import { analyticsService } from '@/services/analytics/analyticsService'
 import { datasetService } from '@/services/dataset/datasetService'
@@ -79,12 +80,12 @@ function SourceUnavailable({ dataset, message, datasets, onRetry }: { dataset: D
 function AccessDenied({ dataset, datasets }: { dataset: Dataset; datasets: Dataset[] }) {
   const setDataset = useAnalysisStore((st) => st.setDataset)
   const other = datasets.find((d) => d.id !== dataset.id && d.source?.available !== false && d.access?.status !== 'denied')
-  const noScope = dataset.access?.code === 'SCOPE_UNRESOLVED'
+  const { title, message } = deniedText(dataset.access)
   return (
     <Card>
       <ErrorState
-        title={noScope ? tr('Cakupan akses data belum ditentukan') : tr('Data tidak ditampilkan')}
-        message={dataset.access?.message ?? tr('Data tidak tersedia untuk cakupan akses Anda.')}
+        title={title}
+        message={message}
         action={other ? <Button size="sm" icon={<Database size={14} aria-hidden />} onClick={() => setDataset(other)}>{tr('Pakai')}{' '}{other.label}</Button> : undefined}
         height={420}
       />

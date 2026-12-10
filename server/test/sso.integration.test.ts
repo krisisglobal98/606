@@ -41,6 +41,8 @@ type PimsUser = { userid: string; username: string; fullname: string; is_active:
 const pimsSessions = new Map<string, PimsUser>([
   ['tok-budi', { userid: '9000000000000000001', username: 'budi', fullname: 'Budi Santoso', is_active: true, access: [{ groupcode: ID.FRG, company: ID.SAM, businessunit: ID.SAM1, division_code: ID.DIV01 }, { company: ID.CLP }] }],
   ['tok-sari', { userid: '9000000000000000002', username: 'sari', fullname: 'Sari', is_active: true, access: [{ groupcode: ID.FAP, regioncode: 'ALL' }] }],
+  ['tok-rina', { userid: '9000000000000000004', username: 'Rina', fullname: 'Rina', is_active: true, access: [{ company: ID.SAM }] }],
+  ['tok-bad', { userid: '9000000000000000005', username: 'nama dengan spasi', fullname: 'Bad', is_active: true, access: [] }],
   ['tok-off', { userid: '9000000000000000003', username: 'off', fullname: 'Off', is_active: true, access: [] }],
 ])
 const fakePims: Fetch = async (_url, init) => {
@@ -93,7 +95,7 @@ describe('sign-in from DOPIMS on a temporary database', { skip }, () => {
     // A DOD-native account named like a DOPIMS user (never taken over), and a DOPIMS account an admin deactivated.
     await k.db.query(
       `INSERT INTO dor_user (id, username, name, role, password_hash, identity_issuer, external_subject, active) VALUES
-        ('u-sari-dod', 'sari', 'Sari (DOD)', 'analyst', $1, NULL, NULL, true),
+        ('u-rina-dod', 'rina', 'Rina (DOD)', 'analyst', $1, NULL, NULL, true),
         ('u-off',  'off',  'Off',  'viewer', $1, 'dopims', '9000000000000000003', false)`,
       [h],
     )
@@ -166,14 +168,22 @@ describe('sign-in from DOPIMS on a temporary database', { skip }, () => {
     }
   })
 
-  test('a DOD-native account with the same username is never taken over: the DOPIMS user gets <name>@dopims', async () => {
+  test('the DOD username is the DOPIMS username, never altered: taken (any case) or unusable is refused', async () => {
     assert.equal((await ticket('tok-sari')).status, 200)
     const u = (await userOf('9000000000000000002'))!
-    assert.equal(u.username, 'sari@dopims')
+    assert.equal(u.username, 'sari')
     assert.deepEqual(await accessOf(u.id), [`GROUP:${ID.FAP}`])
-    const native = (await k.db.query<{ identity_issuer: string | null; role: string }>("SELECT identity_issuer, role FROM dor_user WHERE id = 'u-sari-dod'")).rows[0]!
-    assert.deepEqual(native, { identity_issuer: null, role: 'analyst' })
-    assert.deepEqual(await accessOf('u-sari-dod'), [])
+
+    const taken = await ticket('tok-rina')
+    assert.deepEqual([taken.status, taken.body.code], [409, 'PIMS_USERNAME_TAKEN'])
+    assert.equal(await userOf('9000000000000000004'), undefined)
+    const native = (await k.db.query<{ username: string; identity_issuer: string | null; role: string }>("SELECT username, identity_issuer, role FROM dor_user WHERE id = 'u-rina-dod'")).rows[0]!
+    assert.deepEqual(native, { username: 'rina', identity_issuer: null, role: 'analyst' })
+    assert.deepEqual(await accessOf('u-rina-dod'), [])
+
+    const bad = await ticket('tok-bad')
+    assert.deepEqual([bad.status, bad.body.code], [409, 'PIMS_USERNAME_INVALID'])
+    assert.equal(await userOf('9000000000000000005'), undefined)
   })
 
   test('the access of a DOPIMS account cannot be edited in DOD (it follows DOPIMS)', async () => {
@@ -210,7 +220,7 @@ describe('sign-in from DOPIMS on a temporary database', { skip }, () => {
     assert.equal(busy.body.error.details.returnUrl, SELECTOR)
     const taken = await redeem(t, ip, true)
     assert.equal(taken.status, 200, JSON.stringify(taken.body))
-    assert.equal(taken.body.user.username, 'sari@dopims')
+    assert.equal(taken.body.user.username, 'sari')
     const old = await json('GET', '/api/auth/me', { token: other.body.token, ip })
     assert.deepEqual([old.status, old.body.error.code], [401, 'SESSION_TAKEN_OVER'])
     await json('POST', '/api/auth/logout', { token: taken.body.token })

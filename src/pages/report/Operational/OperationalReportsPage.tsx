@@ -25,6 +25,7 @@ import { formatDate, formatDateTime } from '@/utils/format'
 import { FilterModal, activeFilterCount, normalized } from '@/pages/Analysis/FilterModal'
 import { activeFields, filterText } from '@/pages/Analysis/fieldFilter'
 import { SavedReportGrid } from './SavedReportGrid'
+import { deniedText } from '@/app/auth/accessDenied'
 import { monthToDate } from '@/stores/period'
 import { NONE, reportTree } from './operationalMeta'
 import s from './Operational.module.css'
@@ -259,7 +260,10 @@ export default function OperationalReportsPage() {
                 </div>
               </Card>
             )}
-            {dataset && active ? (
+            {dataset?.access?.status === 'denied' ? (
+              // Refused for this user (no access scope, dataset not standard): said as it is, no query sent.
+              <Card><ErrorState {...deniedText(dataset.access)} /></Card>
+            ) : dataset && active ? (
               <SavedReportGrid key={current.id} report={current} dataset={dataset} filter={active.filter} scope={active.scope} focus={focus} onToggleFocus={() => setFocus((f) => !f)} onChangeFilter={() => setFilterOpen(true)} />
             ) : (
               <Card><EmptyState title={tr('Dataset laporan ini tidak tersedia')} message={tr('Dataset yang dipakai laporan ini sudah dihapus atau diarsipkan, jadi tabelnya tidak dapat ditampilkan.')} /></Card>

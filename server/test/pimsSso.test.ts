@@ -135,11 +135,11 @@ describe('DOPIMS sign-in, step 1 (ticket)', () => {
     assert.deepEqual(sc.seen[0]!.meta, { rows: 1, skipped: [] })
   })
 
-  test('a flat ValidateSession answer is read too; a return_url on another origin is dropped', async () => {
+  test('a flat ValidateSession answer is read too; a return_url on another origin falls back to DOPIMS\'s first origin', async () => {
     const { s, t } = sso({ status: 200, body: { userid: 42, is_active: true, access: [] } })
     await s.issue({ ...client, body: { return_url: 'http://evil.test/phish' } })
     assert.deepEqual(t.issued[0]!.identity, { issuer: 'dopims', subject: '42', username: null, name: null })
-    assert.equal(t.issued[0]!.opts.returnUrl, null)
+    assert.equal(t.issued[0]!.opts.returnUrl, 'http://pims.test:8140/')
   })
 
   test('refusals: disabled, unknown client, missing or ended DOPIMS session, inactive DOPIMS account', async () => {

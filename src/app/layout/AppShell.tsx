@@ -61,6 +61,11 @@ export function AppShell() {
     toast(tr('Anda telah keluar.'))
     navigate('/login', { replace: true })
   }
+  // The DOD session ends here too, so the device is free for the next DOPIMS user on this computer.
+  const onBackToPims = async (url: string) => {
+    await logout()
+    window.location.assign(url)
+  }
 
   return (
     <div className={s.shell}>
@@ -103,18 +108,22 @@ export function AppShell() {
               <button role="menuitem" onClick={() => (close(), navigate('/settings'))}>
                 <SettingsIcon size={15} />{' '}{tr('Settings')}
               </button>
-              <button role="menuitem" onClick={() => (close(), setPwOpen(true))}>
-                <KeyRound size={15} />{' '}{tr('Ubah password')}
-              </button>
-              {pimsReturnUrl && (
-                <button role="menuitem" onClick={() => (close(), window.location.assign(pimsReturnUrl))}>
-                  <ArrowLeft size={15} />{' '}{tr('Kembali ke DOPIMS')}
+              {/* Opened from DOPIMS: the account and its password are DOPIMS's, and the way out is back to DOPIMS. */}
+              {!pimsReturnUrl && (
+                <button role="menuitem" onClick={() => (close(), setPwOpen(true))}>
+                  <KeyRound size={15} />{' '}{tr('Ubah password')}
                 </button>
               )}
               <hr />
-              <button role="menuitem" onClick={() => (close(), void onLogout())}>
-                <LogOut size={15} />{' '}{tr('Keluar')}
-              </button>
+              {pimsReturnUrl ? (
+                <button role="menuitem" onClick={() => (close(), void onBackToPims(pimsReturnUrl))}>
+                  <ArrowLeft size={15} />{' '}{tr('Kembali ke DOPIMS')}
+                </button>
+              ) : (
+                <button role="menuitem" onClick={() => (close(), void onLogout())}>
+                  <LogOut size={15} />{' '}{tr('Keluar')}
+                </button>
+              )}
             </>
           )}
         </Dropdown>
