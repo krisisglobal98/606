@@ -10,7 +10,7 @@
 //   deploy/windows/   install / update / rollback / verify scripts            RELEASE.json   version, commit, build time
 // node_modules is installed on the server (`npm ci --omit=dev`), never shipped in the zip.
 import { execFileSync, execSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '..')
@@ -41,6 +41,9 @@ if (!args.has('--skip-checks')) {
 console.log('>> build frontend')
 sh('npm run build')
 if (!existsSync(join(root, 'dist/web.config'))) fail('dist/web.config tidak ada (seharusnya tersalin dari public/web.config).')
+// One React only: a second copy in another chunk leaves every page blank (db67c9b, 27f2dcf), and HTTP checks pass.
+const reactIn = readdirSync(join(root, 'dist/assets')).filter((f) => f.endsWith('.js') && /Symbol\.for\([`'"]react\.transitional\.element[`'"]\)/.test(readFileSync(join(root, 'dist/assets', f), 'utf8')))
+if (reactIn.length !== 1 || !reactIn[0].startsWith('react-')) fail(`React harus ada di satu chunk react-*.js saja, ditemukan di: ${reactIn.join(', ') || '(tidak ada)'}. Halaman akan kosong.`)
 
 const stage = join(root, 'release', name)
 rmSync(stage, { recursive: true, force: true })
