@@ -49,6 +49,9 @@ export default defineConfig(({ mode }) => {
           // Shared code goes in a few chunks instead of dozens of 1 KB files (one per icon or small component): on a
           // slow or high-latency connection every extra file costs a round trip, and pages wait for them in waves.
           manualChunks(id) {
+            // React in one chunk of its own: left unassigned, rolldown may split it between chunks and
+            // hooks then run against a React copy whose dispatcher is null (blank page, db67c9b).
+            if (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react'
             if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) return 'echarts'
             if (id.includes('node_modules/lucide-react')) return 'icons'
             // components/charts stays out: it imports ECharts, which must load only with a chart (not at sign-in).
