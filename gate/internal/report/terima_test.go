@@ -9,10 +9,11 @@ import (
 func TestTerimaSelisihSortasiAndFlags(t *testing.T) {
 	u := unit()
 	u.BUCodes[1] = "SAM-1"
-	u.Grading[50] = route.GradingParam{ID: 50, Name: "Matang", UOM: "JJG", Order: 1}
+	u.Grading[50] = route.GradingParam{ID: 50, Code: "Matang", Name: "Matang", UOM: "JJG", Order: 1}
 	u.Grading[51] = route.GradingParam{ID: 51, Name: "Mentah", UOM: "JJG", Order: 2}
 	u.Grading[52] = route.GradingParam{ID: 52, Name: "Brondolan", UOM: "KG", Order: 0}
-	u.Grading[53] = route.GradingParam{ID: 53, Name: "Kotor", UOM: "JJG", Order: 3} // never filled: no column
+	u.Grading[53] = route.GradingParam{ID: 53, Code: "Kotor", Name: "Kotor", UOM: "JJG", Order: 3}                    // never filled: no column
+	u.Grading[54] = route.GradingParam{ID: 54, Code: "TangkaiPanjang", Name: "Tangkai Panjang", UOM: "JJG", Order: 4} // core: always a column
 	bu, wbDate := int64(1), "2026-11-02"
 	res := terimaResult(u, []terimaRow{
 		// Sorted, janjang equal, netto 3% above estimasi.
@@ -29,11 +30,11 @@ func TestTerimaSelisihSortasiAndFlags(t *testing.T) {
 	for _, c := range res.Columns {
 		ids[c.ID] = true
 	}
-	if !ids["sortasi_50_pct"] || !ids["sortasi_51_pct"] || !ids["sortasi_52_qty"] || ids["sortasi_53_pct"] {
+	if !ids["sortasi_50_pct"] || !ids["sortasi_51_pct"] || !ids["sortasi_52_qty"] || ids["sortasi_53_pct"] || !ids["sortasi_54_pct"] {
 		t.Fatalf("columns: %v", ids)
 	}
 	r1, r2, r3 := res.Rows[0], res.Rows[1], res.Rows[2]
-	if r1["bu_timbang"] != "SAM-1" || r1["selisih_kg"] != 30.0 || r1["selisih_pct"] != 3.0 || r1["janjang_sortasi"] != int64(100) || r1["sortasi_50_pct"] != 95.0 || r1["sortasi_52_qty"] != 19.0 || r1["tanda"] != "" {
+	if r1["bu_timbang"] != "SAM-1" || r1["selisih_kg"] != 30.0 || r1["selisih_pct"] != 3.0 || r1["janjang_sortasi"] != int64(100) || r1["sortasi_50_pct"] != 95.0 || r1["sortasi_52_qty"] != 19.0 || r1["sortasi_54_pct"] != 0.0 || r1["tanda"] != "" {
 		t.Fatalf("row 1: %v", r1)
 	}
 	if r2["selisih_janjang"] != int64(2) || r2["tanda"] != "SELISIH KG > 10%, SORTASI GANDA, SELISIH JANJANG" {

@@ -136,10 +136,24 @@ func (r Terima) threshold() float64 {
 	return float64(r.SelisihPct)
 }
 
-// terimaResult builds the columns (grading parameters present in the period), labels, flags and sums the rows.
+// terimaCore: grading parameters (ms_param_detail.code, case and spaces ignored) always shown, even when 0 in the
+// period, so the columns of the table and its export stay the same between periods (DOPIMS, 11 Dec 2026).
+var terimaCore = map[string]bool{"BRONDOLAN": true, "MATANG": true, "MENTAH": true, "JANJANGBUSUK": true, "TANGKAIPANJANG": true}
+
+func isTerimaCore(code string) bool {
+	return terimaCore[strings.ToUpper(strings.Join(strings.Fields(code), ""))]
+}
+
+// terimaResult builds the columns (core grading parameters and any other with data in the period), labels, flags
+// and sums the rows.
 func terimaResult(u *route.Unit, raw []terimaRow, limit float64) *Result {
-	// Parameters with any quantity in the period, by order then name; JJG ones make janjang sortasi.
+	// Core parameters, then any other with a quantity in the period; by order then name. JJG ones make janjang sortasi.
 	used := map[int64]bool{}
+	for id, g := range u.Grading {
+		if isTerimaCore(g.Code) {
+			used[id] = true
+		}
+	}
 	for _, x := range raw {
 		for id, v := range x.qty {
 			if v != 0 {
