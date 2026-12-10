@@ -30,7 +30,7 @@ import (
 )
 
 func reports(cfg *config.Config) *report.Registry {
-	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{})
+	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{}, report.Terima{SelisihPct: cfg.TerimaSelisihPct})
 }
 
 func main() {
@@ -200,6 +200,11 @@ func check(cfg *config.Config, buCode string) int {
 		return 1
 	}
 	ok("routing %s (%s) → %s, %d afdeling, %d blok", u.Code, u.Name, pools.Target(u.Database), len(u.Divisions), len(u.Blocks))
+	if u.GradingErr != "" {
+		bad("master grading pabrik: %s (laporan penerimaan-buah nonaktif)", u.GradingErr)
+	} else {
+		ok("master grading pabrik: %d parameter", len(u.Grading))
+	}
 
 	err = pools.ReadOnly(ctx, u.Database, func(tx pgx.Tx) error {
 		for _, r := range reports(cfg).All() {

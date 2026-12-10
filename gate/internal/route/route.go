@@ -39,6 +39,15 @@ type FruitQuality struct {
 	Name string
 }
 
+// GradingParam is one mill grading parameter (ms_param_detail under ms_param_header code GRADING), e.g. Mentah (JJG).
+type GradingParam struct {
+	ID    int64
+	Code  string
+	Name  string
+	UOM   string // ms_uom.code, e.g. JJG or KG; "" when it cannot be read
+	Order int
+}
+
 type Block struct {
 	ID              int64   `json:"id"`
 	Code            string  `json:"code"`
@@ -65,7 +74,13 @@ type Unit struct {
 	Fruit map[int64]FruitQuality `json:"-"`
 	// Vehicles: ms_vehicle of the BU, id → plate (registration_no, else code).
 	Vehicles map[int64]string `json:"-"`
-	loaded   time.Time
+	// Grading: the mill grading parameters (the same for every BU). GradingErr: why they could not be read (no
+	// privilege yet); reports that need them refuse with it, every other report works as before.
+	Grading    map[int64]GradingParam `json:"-"`
+	GradingErr string                 `json:"-"`
+	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
+	BUCodes map[int64]string `json:"-"`
+	loaded  time.Time
 }
 
 func (u *Unit) Division(id int64) (Division, bool) { d, ok := u.divByID[id]; return d, ok }
@@ -206,7 +221,8 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 }
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
-	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{}, loaded: time.Now()}
+	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -297,7 +313,26 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 			}
 			u.Vehicles[vid] = plate
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, '') FROM ms_businessunit`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var bid int64
+			var code string
+			if err := rows.Scan(&bid, &code); err != nil {
+				return err
+			}
+			u.BUCodes[bid] = code
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		u.Grading, u.GradingErr = loadGrading(ctx, tx)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -320,6 +355,69 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	return u, nil
 }
 
+// loadGrading reads the mill grading parameters and their units, each in a savepoint: without the privilege (the
+// grant comes later than the other tables) it returns why instead of failing the whole BU.
+func loadGrading(ctx context.Context, tx pgx.Tx) (map[int64]GradingParam, string) {
+	out := map[int64]GradingParam{}
+	savepoint := func(q string, scan func(pgx.Rows) error) error {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		rows, err := sp.Query(ctx, q)
+		if err == nil {
+			for rows.Next() {
+				if err = scan(rows); err != nil {
+					break
+				}
+			}
+			rows.Close()
+			if err == nil {
+				err = rows.Err()
+			}
+		}
+		if err != nil {
+			_ = sp.Rollback(ctx)
+			return err
+		}
+		return sp.Commit(ctx)
+	}
+	uomOf := map[int64]int64{}
+	err := savepoint(`SELECT d.id, COALESCE(d.code, ''), COALESCE(d.name, ''), COALESCE(d.order_no, 0), COALESCE(d.uom_id, 0)
+		FROM ms_param_detail d JOIN ms_param_header h ON h.id = d.paramheader_id
+		WHERE upper(h.code) = 'GRADING' AND h.is_deleted = false AND d.is_deleted = false`, func(rows pgx.Rows) error {
+		var g GradingParam
+		var uom int64
+		if err := rows.Scan(&g.ID, &g.Code, &g.Name, &g.Order, &uom); err != nil {
+			return err
+		}
+		out[g.ID] = g
+		uomOf[g.ID] = uom
+		return nil
+	})
+	if err != nil {
+		return map[int64]GradingParam{}, "parameter grading (ms_param_detail, ms_param_header) belum bisa dibaca: " + err.Error()
+	}
+	uoms := map[int64]string{}
+	err = savepoint(`SELECT id, COALESCE(code, '') FROM ms_uom`, func(rows pgx.Rows) error {
+		var id int64
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			return err
+		}
+		uoms[id] = strings.ToUpper(strings.TrimSpace(code))
+		return nil
+	})
+	if err != nil {
+		return map[int64]GradingParam{}, "satuan parameter grading (ms_uom) belum bisa dibaca: " + err.Error()
+	}
+	for id, g := range out {
+		g.UOM = uoms[uomOf[id]]
+		out[id] = g
+	}
+	return out, ""
+}
+
 // NewUnitForTest builds a Unit without the master (tests of reports and the server).
 // ActiveBlocks counts the non-deleted blocks of one afdeling (ms_businessunitdivision.id).
 func (u *Unit) ActiveBlocks(budiv int64) int {
@@ -333,7 +431,8 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 }
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
-	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{}, loaded: time.Now()}
+	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}

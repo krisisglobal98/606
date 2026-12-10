@@ -20,7 +20,10 @@ import (
 
 const key = "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
 
-type fakeReport struct{ runs int }
+type fakeReport struct {
+	runs int
+	err  error
+}
 
 func (*fakeReport) ID() string           { return "fake" }
 func (*fakeReport) Name() string         { return "Fake" }
@@ -30,6 +33,9 @@ func (*fakeReport) MaxDays() int         { return 31 }
 func (*fakeReport) Needs() []report.Need { return nil }
 func (r *fakeReport) Run(_ context.Context, _ pgx.Tx, u *route.Unit, p report.Params) (*report.Result, error) {
 	r.runs++
+	if r.err != nil {
+		return nil, r.err
+	}
 	cols := []report.Column{{ID: "afdeling", Type: "text"}, {ID: "n", Type: "int", Sum: true}}
 	var rows []report.Row
 	for _, id := range p.DivisionIDs(u) {
@@ -182,5 +188,17 @@ func TestAfdelingScope(t *testing.T) {
 	}
 	if fr.runs != 1 {
 		t.Fatalf("runs %d", fr.runs)
+	}
+}
+
+func TestReportDisabledByRun(t *testing.T) {
+	ts, fr, _ := setup(t)
+	fr.err = &report.DisabledError{Msg: "Laporan ini belum bisa dijalankan: x"}
+	st, out := call(t, ts, key, `{"bu":"1","dateFrom":"2026-11-01","dateTo":"2026-11-30"}`)
+	if st != 409 || code(out) != "REPORT_DISABLED" {
+		t.Fatalf("%d %v", st, out)
+	}
+	if e := out["error"].(map[string]any); e["message"] != "Laporan ini belum bisa dijalankan: x" {
+		t.Fatalf("message: %v", e)
 	}
 }

@@ -50,6 +50,8 @@ type Config struct {
 	// Pusingan Panen: an interval above this many days is flagged MERAH (owner: 10); per BU code when set.
 	PusinganDays   int
 	PusinganDaysBU map[string]int
+	// Penerimaan Buah: netto differing from kg estimasi by more than this many percent is flagged SELISIH KG.
+	TerimaSelisihPct int
 
 	File string // the env file read, for messages
 }
@@ -215,6 +217,7 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.CheckDB = str("DOD_GATE_CHECK_DB", "")
 
 	c.PusinganDays = num("DOD_GATE_PUSINGAN_DAYS", 10, 1, 90)
+	c.TerimaSelisihPct = num("DOD_GATE_TERIMA_SELISIH_PCT", 10, 1, 100)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {

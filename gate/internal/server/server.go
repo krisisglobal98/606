@@ -348,6 +348,10 @@ func (s *Server) execute(ctx context.Context, rep report.Report, buID int64, p r
 	if errors.As(err, &ae) {
 		return nil, u.Database, false, ae
 	}
+	var de *report.DisabledError
+	if errors.As(err, &de) {
+		return nil, u.Database, false, fail(409, "REPORT_DISABLED", de.Msg)
+	}
 	if err != nil {
 		return nil, u.Database, false, s.sourceError(err, u.Database)
 	}
@@ -364,7 +368,7 @@ func (s *Server) execute(ctx context.Context, rep report.Report, buID int64, p r
 	return res, u.Database, false, nil
 }
 
-// missing: the report's tables/columns absent in db, checked once per database and report.
+// missing: the report's tables/columns absent in db; a complete result is kept per database and report.
 func (s *Server) missing(ctx context.Context, tx pgx.Tx, dbName string, rep report.Report) ([]string, error) {
 	key := dbName + "|" + rep.ID()
 	s.mu.Lock()
@@ -378,7 +382,9 @@ func (s *Server) missing(ctx context.Context, tx pgx.Tx, dbName string, rep repo
 		return nil, err
 	}
 	if len(m) > 0 {
+		// Not cached: once DOPIMS grants the table the report works without a restart.
 		s.log.Warn("report disabled in database", "report", rep.ID(), "db", dbName, "missing", strings.Join(m, ", "))
+		return m, nil
 	}
 	s.mu.Lock()
 	s.checked[key] = m

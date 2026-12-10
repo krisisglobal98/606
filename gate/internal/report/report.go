@@ -45,6 +45,12 @@ func (p Params) DivisionIDs(u *route.Unit) []int64 {
 	return u.DivisionIDs()
 }
 
+// DisabledError: the report cannot run for this BU (e.g. a master table it needs cannot be read yet); the server
+// answers 409 REPORT_DISABLED with Msg.
+type DisabledError struct{ Msg string }
+
+func (e *DisabledError) Error() string { return e.Msg }
+
 type Column struct {
 	ID       string `json:"id"`
 	Label    string `json:"label"`
