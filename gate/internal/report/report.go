@@ -78,8 +78,8 @@ type Result struct {
 	Summary []Column `json:"summary,omitempty"`
 	// Drill: the hierarchy of the drilldown table (column ids, top first), e.g. afdeling → blok → tgl.
 	Drill []string `json:"drill,omitempty"`
-	Total   Row      `json:"total"`
-	Notes  []string `json:"notes,omitempty"`
+	Total Row      `json:"total"`
+	Notes []string `json:"notes,omitempty"`
 }
 
 type Report interface {

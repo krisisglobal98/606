@@ -30,7 +30,7 @@ import (
 )
 
 func reports(cfg *config.Config) *report.Registry {
-	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{})
+	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.SPB{})
 }
 
 func main() {

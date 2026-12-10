@@ -156,9 +156,9 @@ func (r LHP) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Resu
 // lhpAcc adds up one group (afdeling or total) so every ratio is computed from sums.
 type lhpAcc struct {
 	tiket, tph, jjg, kotor, tidakRapi, jjgGrad, jjgBJR int64
-	brd, kg, ha, pokokPanen, haForAKP, jjgForAKP  float64
-	mutu                                          map[int64]float64
-	hk                                            map[string]bool
+	brd, kg, ha, pokokPanen, haForAKP, jjgForAKP       float64
+	mutu                                               map[int64]float64
+	hk                                                 map[string]bool
 }
 
 func newLHPAcc() *lhpAcc { return &lhpAcc{mutu: map[int64]float64{}, hk: map[string]bool{}} }
