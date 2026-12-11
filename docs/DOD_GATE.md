@@ -62,6 +62,25 @@ Browser ──▶ IIS :8100 ──▶ DOD API 127.0.0.1:8181 ──▶ dod-gate 
 
 Each new report is added only after DOPIMS has validated it on SAM-1, Nov 2026 (total, per afdeling, CSV).
 
+### Smallest level (owner, 11 Dec 2026)
+
+Field reports go down to the block, HR reports down to the worker (NIK and name). Changes, each diffed against a DOPIMS
+reference for SAM-1 (totals unchanged):
+
+| Report | Now | Diff |
+|---|---|---|
+| `rekonsiliasi-panen` | date × afdeling × block of the tickets; Afdeling → Tanggal → Blok | Nov 2026 575 of 575 |
+| `pengangkutan-spb` | SPB × block of its tickets (TANPA BLOK: details without a ticket, SPB without details); bruto, tarra, netto shared by janjang_qty; SPB count, weighing time and SPB flags on the first row of an SPB; Afdeling → Tanggal → SPB → Blok | Nov 2026 2343 of 2343 |
+| `penerimaan-buah` | SPB × block as above; netto and sortasi quantities shared by janjang_qty, sortasi % those of the SPB; flags per SPB | Nov 2026 2343 of 2343 |
+| `pemakaian-bahan` | item × activity × afdeling × block (realisasi: block of the progress, rencana: block of the RKH detail) | Sep 2026 1590 of 1590 rows; realisasi % 0 where the reference leaves it empty; BELUM VERIFIKASI kept where the reference has unverified progress without the flag |
+| `kelengkapan-input` | afdeling × working day × block with input; SPB di Blok = SPB with tickets of the block, SPB counted once on its main block (most janjang); KOSONG stays per afdeling × day | Nov 2026 1162 of 1162 |
+| `produktivitas-pemanen` | harvester × day × block (area of that block from trx_blockactivity); one HK per harvester-day on its smallest block id | Nov 2026 6947 of 6947 |
+| `kehadiran-harian` | date × afdeling rows open into their attendances (NIK, name, code, HK, times, source), read on demand (`detail`) | Nov 2026 23162 of 23162 |
+| `kepatuhan-alat` | the bundled rows (Lengkap, Tanpa alat, Tanpa program cek) open into their workers, read on demand (`detailKey`) | counts of 22006 workers add up to the 330 bundled rows exactly |
+
+Detail on demand: a result with `detail` {label, params, when} lets the page open the rows of its last level; it runs
+the report again with `detail: true` (and `detailKey`) and the request fields named in params, taken from the row.
+
 ## Configuration
 
 ### dod-gate: `<Root>\config\gate.env`
