@@ -383,58 +383,63 @@ func InspeksiBibit() List {
 // personalPeople sets nik_/nama_ of the bibitan mandor and worker (ms_employee_personal ids as text): the latest
 // workinfo of the BU, else (a worker moved between BUs) the latest workinfo of any BU from the master, NIK only;
 // a text that is no known id is shown as it is.
-func personalPeople(ctx context.Context, _ pgx.Tx, u *route.Unit, _ Params, rows []Row) ([]string, error) {
-	type ref struct {
-		r    Row
-		stem string
-		pid  int64
-	}
-	var todo []ref
-	seen := map[int64]bool{}
-	var ids []int64
-	for _, r := range rows {
-		for _, f := range [][2]string{{"_pmandor", "mandor"}, {"_ppekerja", "pekerja"}} {
-			nik, name, pid := personalNIK(u, r[f[0]])
-			r["nik_"+f[1]], r["nama_"+f[1]] = nik, name
-			if pid != 0 {
-				todo = append(todo, ref{r, f[1], pid})
-				if !seen[pid] {
-					seen[pid] = true
-					ids = append(ids, pid)
+var personalPeople = personalFill([][2]string{{"_pmandor", "mandor"}, {"_ppekerja", "pekerja"}})
+
+// personalFill: the same for any fields {row field holding the personal id, stem of nik_/nama_}.
+func personalFill(fields [][2]string) func(ctx context.Context, _ pgx.Tx, u *route.Unit, _ Params, rows []Row) ([]string, error) {
+	return func(ctx context.Context, _ pgx.Tx, u *route.Unit, _ Params, rows []Row) ([]string, error) {
+		type ref struct {
+			r    Row
+			stem string
+			pid  int64
+		}
+		var todo []ref
+		seen := map[int64]bool{}
+		var ids []int64
+		for _, r := range rows {
+			for _, f := range fields {
+				nik, name, pid := personalNIK(u, r[f[0]])
+				r["nik_"+f[1]], r["nama_"+f[1]] = nik, name
+				if pid != 0 {
+					todo = append(todo, ref{r, f[1], pid})
+					if !seen[pid] {
+						seen[pid] = true
+						ids = append(ids, pid)
+					}
 				}
 			}
 		}
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	found := map[int64]string{}
-	err := u.Master(ctx, func(tx pgx.Tx) error {
-		q, err := tx.Query(ctx, `SELECT DISTINCT ON (employee_id) employee_id, COALESCE(nik, '') FROM ms_employee_workinfo
-WHERE employee_id = ANY($1::bigint[]) ORDER BY employee_id, id DESC`, ids)
-		if err != nil {
-			return err
+		if len(ids) == 0 {
+			return nil, nil
 		}
-		defer q.Close()
-		for q.Next() {
-			var id int64
-			var nik string
-			if err := q.Scan(&id, &nik); err != nil {
+		found := map[int64]string{}
+		err := u.Master(ctx, func(tx pgx.Tx) error {
+			q, err := tx.Query(ctx, `SELECT DISTINCT ON (employee_id) employee_id, COALESCE(nik, '') FROM ms_employee_workinfo
+WHERE employee_id = ANY($1::bigint[]) ORDER BY employee_id, id DESC`, ids)
+			if err != nil {
 				return err
 			}
-			found[id] = strings.TrimSpace(nik)
+			defer q.Close()
+			for q.Next() {
+				var id int64
+				var nik string
+				if err := q.Scan(&id, &nik); err != nil {
+					return err
+				}
+				found[id] = strings.TrimSpace(nik)
+			}
+			return q.Err()
+		})
+		if err != nil { // the report still works: the stored text is shown
+			return []string{"NIK pekerja BU lain belum bisa dibaca dari master; ditampilkan id karyawannya."}, nil
 		}
-		return q.Err()
-	})
-	if err != nil { // the report still works: the stored text is shown
-		return []string{"NIK pekerja BU lain belum bisa dibaca dari master; ditampilkan id karyawannya."}, nil
-	}
-	for _, t := range todo {
-		if n := found[t.pid]; n != "" {
-			t.r["nik_"+t.stem] = n
+		for _, t := range todo {
+			if n := found[t.pid]; n != "" {
+				t.r["nik_"+t.stem] = n
+			}
 		}
+		return nil, nil
 	}
-	return nil, nil
 }
 
 // personalNIK: the NIK and name of an ms_employee_personal id given as text (its latest workinfo of the BU); not

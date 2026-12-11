@@ -331,6 +331,10 @@ JOIN ms_employee_personal p ON p.id = w.employee_id WHERE w.nik = ANY($1::text[]
 		} else { // NIK KTP (empty when the master has none)
 			r["jenis_id_penerima"], r["id_penerima"] = "NIK", ktp[strings.TrimSpace(itoa(r["nik_karyawan"]))]
 		}
+		r["tanda"] = "-"
+		if r["id_penerima"] == "" {
+			r["tanda"] = "ID PENERIMA KOSONG – lengkapi data karyawan"
+		}
 		c, _ := r["_company"].(int64)
 		r["id_tku_pemotong"] = ""
 		if n := npwp16(npwpCo[c]); n != "" {
@@ -365,7 +369,7 @@ WHERE make_date(r.year, r.masa, 1) >= $4::date AND make_date(r.year, r.masa, 1) 
 			ct("nik_karyawan", "NIK Karyawan"), ct("nama", "Nama"), ct("jenis_id_penerima", "Jenis ID Penerima"), ct("id_penerima", "ID Penerima"),
 			ct("status_ptkp", "Status PTKP"), ct("kode_objek_pajak", "Kode Objek Pajak"), ct("fasilitas", "Fasilitas"), ci("bukti", "Bukti Potong"),
 			cn("penghasilan_bruto", "Penghasilan Bruto", "Rp"), cv("tarif_ter", "Tarif TER", "%"), cn("pph_dipotong", "PPh Dipotong", "Rp"),
-			ct("id_tku_pemotong", "ID TKU Pemotong"), cd("tgl_pemotongan", "Tgl Pemotongan")},
+			ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda"), cd("tgl_pemotongan", "Tgl Pemotongan")},
 		enrich: taxIDs,
 		export: []string{"tahun_pajak", "masa_pajak", "nik_karyawan", "nama", "jenis_id_penerima", "id_penerima", "status_ptkp", "kode_objek_pajak", "fasilitas",
 			"penghasilan_bruto", "tarif_ter", "pph_dipotong", "id_tku_pemotong", "tgl_pemotongan"},
@@ -414,7 +418,7 @@ FROM a JOIN l ON l.employee_nik = a.employee_nik`,
 			cn("tunjangan_lain", "Tunjangan Lain", "Rp"), cn("honor", "Honor", "Rp"), cn("premi_asuransi", "Premi Asuransi", "Rp"), cn("natura", "Natura", "Rp"),
 			cn("thr_bonus", "THR / Bonus", "Rp"), cn("bruto", "Bruto", "Rp"), cn("biaya_jabatan", "Biaya Jabatan", "Rp"), cn("iuran_pensiun_jht", "Iuran Pensiun / JHT", "Rp"),
 			cn("netto", "Netto", "Rp"), cn("netto_sebelumnya", "Netto Sebelumnya", "Rp"), cn("ptkp", "PTKP", "Rp"), cn("pkp", "PKP", "Rp"), cn("pph_setahun", "PPh Setahun", "Rp"),
-			cn("pph_sebelumnya", "PPh Sebelumnya", "Rp"), cn("pph_masa_akhir", "PPh Masa Akhir", "Rp"), ct("id_tku_pemotong", "ID TKU Pemotong")},
+			cn("pph_sebelumnya", "PPh Sebelumnya", "Rp"), cn("pph_masa_akhir", "PPh Masa Akhir", "Rp"), ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda")},
 		enrich: taxIDs,
 		export: []string{"tahun_pajak", "masa_awal", "masa_akhir", "nik_karyawan", "nama", "jenis_id_penerima", "id_penerima", "status_ptkp", "kode_objek_pajak",
 			"gaji", "tunjangan_pph", "tunjangan_lain", "honor", "premi_asuransi", "natura", "thr_bonus", "bruto", "biaya_jabatan", "iuran_pensiun_jht", "netto",
