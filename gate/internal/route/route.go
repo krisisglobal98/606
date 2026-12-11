@@ -48,6 +48,12 @@ type GradingParam struct {
 	Order int
 }
 
+// Material is one item of the material master (mst_material_oracle), by item_code.
+type Material struct {
+	Name string
+	UOM  string
+}
+
 type Block struct {
 	ID              int64   `json:"id"`
 	Code            string  `json:"code"`
@@ -78,6 +84,9 @@ type Unit struct {
 	// privilege yet); reports that need them refuse with it, every other report works as before.
 	Grading    map[int64]GradingParam `json:"-"`
 	GradingErr string                 `json:"-"`
+	// Materials: the material master, item_code → name and unit (all BUs). MaterialsErr: why it could not be read.
+	Materials    map[string]Material `json:"-"`
+	MaterialsErr string              `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	loaded  time.Time
@@ -223,7 +232,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -333,6 +342,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 			return err
 		}
 		u.Grading, u.GradingErr = loadGrading(ctx, tx)
+		u.Materials, u.MaterialsErr = loadMaterials(ctx, tx)
 		return nil
 	})
 	if err != nil {
@@ -356,33 +366,57 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	return u, nil
 }
 
+// savepointQuery runs q in a savepoint and scans every row: an error (e.g. no privilege) leaves tx usable.
+func savepointQuery(ctx context.Context, tx pgx.Tx, q string, scan func(pgx.Rows) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := sp.Query(ctx, q)
+	if err == nil {
+		for rows.Next() {
+			if err = scan(rows); err != nil {
+				break
+			}
+		}
+		rows.Close()
+		if err == nil {
+			err = rows.Err()
+		}
+	}
+	if err != nil {
+		_ = sp.Rollback(ctx)
+		return err
+	}
+	return sp.Commit(ctx)
+}
+
+// loadMaterials reads the material master (mst_material_oracle) in a savepoint; without the privilege it returns why.
+func loadMaterials(ctx context.Context, tx pgx.Tx) (map[string]Material, string) {
+	out := map[string]Material{}
+	err := savepointQuery(ctx, tx, `SELECT COALESCE(item_code, ''), COALESCE(item_description, ''), COALESCE(uom_code, '')
+		FROM mst_material_oracle WHERE is_deleted = false`, func(rows pgx.Rows) error {
+		var code string
+		var m Material
+		if err := rows.Scan(&code, &m.Name, &m.UOM); err != nil {
+			return err
+		}
+		if code != "" {
+			out[code] = m
+		}
+		return nil
+	})
+	if err != nil {
+		return map[string]Material{}, "master bahan (mst_material_oracle) belum bisa dibaca: " + err.Error()
+	}
+	return out, ""
+}
+
 // loadGrading reads the mill grading parameters and their units, each in a savepoint: without the privilege (the
 // grant comes later than the other tables) it returns why instead of failing the whole BU.
 func loadGrading(ctx context.Context, tx pgx.Tx) (map[int64]GradingParam, string) {
 	out := map[int64]GradingParam{}
-	savepoint := func(q string, scan func(pgx.Rows) error) error {
-		sp, err := tx.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		rows, err := sp.Query(ctx, q)
-		if err == nil {
-			for rows.Next() {
-				if err = scan(rows); err != nil {
-					break
-				}
-			}
-			rows.Close()
-			if err == nil {
-				err = rows.Err()
-			}
-		}
-		if err != nil {
-			_ = sp.Rollback(ctx)
-			return err
-		}
-		return sp.Commit(ctx)
-	}
+	savepoint := func(q string, scan func(pgx.Rows) error) error { return savepointQuery(ctx, tx, q, scan) }
 	uomOf := map[int64]int64{}
 	err := savepoint(`SELECT d.id, COALESCE(d.code, ''), COALESCE(d.name, ''), COALESCE(d.order_no, 0), COALESCE(d.uom_id, 0)
 		FROM ms_param_detail d JOIN ms_param_header h ON h.id = d.paramheader_id
@@ -433,7 +467,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
