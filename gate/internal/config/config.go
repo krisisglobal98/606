@@ -56,6 +56,8 @@ type Config struct {
 	TaksasiMinPct, TaksasiMaxPct int
 	// RKH vs Realisasi: realised hectares below this percent of the plan are flagged.
 	RKHMinPct int
+	// Outstanding Verifikasi: progress waiting longer than this many days is flagged.
+	VerifUmurDays int
 
 	File string // the env file read, for messages
 }
@@ -225,6 +227,7 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.TaksasiMinPct = num("DOD_GATE_TAKSASI_MIN_PCT", 80, 1, 100)
 	c.TaksasiMaxPct = num("DOD_GATE_TAKSASI_MAX_PCT", 120, 100, 1000)
 	c.RKHMinPct = num("DOD_GATE_RKH_MIN_PCT", 80, 1, 100)
+	c.VerifUmurDays = num("DOD_GATE_VERIF_UMUR_DAYS", 3, 1, 90)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {
