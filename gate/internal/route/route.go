@@ -60,6 +60,12 @@ type AttendanceCode struct {
 	Name string
 }
 
+// Employee is what DOD may show of a worker (owner decision 11 Dec 2026): NIK and name only.
+type Employee struct {
+	NIK  string
+	Name string
+}
+
 // Material is one item of the material master (mst_material_oracle), by item_code.
 type Material struct {
 	Name string
@@ -106,6 +112,10 @@ type Unit struct {
 	// AttCodes: attendance codes (all BUs), id → code and name. AttCodesErr: why they could not be read.
 	AttCodes    map[int64]AttendanceCode `json:"-"`
 	AttCodesErr string                   `json:"-"`
+	// Employees: workers of the BU by ms_employee_workinfo.id → NIK and full name (nothing else is read).
+	// EmployeesErr: why they could not be read.
+	Employees    map[int64]Employee `json:"-"`
+	EmployeesErr string             `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	loaded  time.Time
@@ -218,7 +228,7 @@ func New(run Runner, masterDB, prefix string, ttl time.Duration, exists func(con
 func (r *Router) Unit(ctx context.Context, id int64) (*Unit, error) {
 	r.mu.Lock()
 	// A BU whose grading master could not be read is reloaded after a minute, so a later GRANT takes effect soon.
-	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl && (u.GradingErr == "" && u.ToolsErr == "" && u.AttCodesErr == "" || time.Since(u.loaded) < time.Minute) {
+	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl && (u.GradingErr == "" && u.ToolsErr == "" && u.AttCodesErr == "" && u.EmployeesErr == "" || time.Since(u.loaded) < time.Minute) {
 		r.mu.Unlock()
 		return u, nil
 	}
@@ -251,7 +261,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -364,6 +374,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.Materials, u.MaterialsErr = loadMaterials(ctx, tx)
 		u.Tools, u.ToolsErr = loadTools(ctx, tx)
 		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
+		u.Employees, u.EmployeesErr = loadEmployees(ctx, tx, id)
 		return nil
 	})
 	if err != nil {
@@ -452,6 +463,27 @@ func loadTools(ctx context.Context, tx pgx.Tx) (map[int64]Tool, string) {
 	return out, ""
 }
 
+// loadEmployees reads NIK and name of the BU's workers in a savepoint; without the privilege it returns why.
+func loadEmployees(ctx context.Context, tx pgx.Tx, bu int64) (map[int64]Employee, string) {
+	out := map[int64]Employee{}
+	q := fmt.Sprintf(`SELECT w.id, COALESCE(w.nik, ''), COALESCE(p.full_name, '')
+		FROM ms_employee_workinfo w LEFT JOIN ms_employee_personal p ON p.id = w.employee_id
+		WHERE w.businessunit_id = %d`, bu)
+	err := savepointQuery(ctx, tx, q, func(rows pgx.Rows) error {
+		var id int64
+		var e Employee
+		if err := rows.Scan(&id, &e.NIK, &e.Name); err != nil {
+			return err
+		}
+		out[id] = e
+		return nil
+	})
+	if err != nil {
+		return map[int64]Employee{}, "NIK dan nama karyawan (ms_employee_workinfo, ms_employee_personal) belum bisa dibaca: " + err.Error()
+	}
+	return out, ""
+}
+
 // loadAttCodes reads the attendance codes in a savepoint; without the privilege it returns why.
 func loadAttCodes(ctx context.Context, tx pgx.Tx) (map[int64]AttendanceCode, string) {
 	out := map[int64]AttendanceCode{}
@@ -525,7 +557,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}

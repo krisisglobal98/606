@@ -33,7 +33,7 @@ func TestDefaults(t *testing.T) {
 	if c.Listen != "127.0.0.1:8182" || c.PT.Addr() != "127.0.0.1:5432" || c.MasterDB != "dor_apims_master" || c.DBPrefix != "dor_apims_" {
 		t.Fatalf("defaults: %+v", c)
 	}
-	if c.PoolPerDB != 3 || c.MaxConns != 60 || c.StatementTimeout != 30*time.Second || c.LockTimeout != 2*time.Second || c.Cache != 60*time.Second || c.MaxDays != 92 {
+	if c.PoolPerDB != 3 || c.MaxConns != 60 || c.StatementTimeout != 30*time.Second || c.LockTimeout != 2*time.Second || c.Cache != 60*time.Second || c.MaxDays != 366 {
 		t.Fatalf("limits: %+v", c)
 	}
 	// The master falls back to the PT server and account.

@@ -63,6 +63,8 @@ type Config struct {
 	// BJR Bulanan: plausible BJR in kg per janjang, and the month-to-month change (percent) that is flagged.
 	BJRMin, BJRMax float64
 	BJRUbahPct     int
+	// Mangkir: this many consecutive MK/DMK attendances flag a termination candidate (PP 35/2021).
+	MangkirBerturut int
 
 	File string // the env file read, for messages
 }
@@ -224,7 +226,7 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.StatementTimeout = dur("DOD_GATE_STATEMENT_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute)
 	c.LockTimeout = dur("DOD_GATE_LOCK_TIMEOUT", 2*time.Second, 100*time.Millisecond, time.Minute)
 	c.Cache = time.Duration(num("DOD_GATE_CACHE_SECONDS", 60, 0, 600)) * time.Second
-	c.MaxDays = num("DOD_GATE_MAX_DAYS", 92, 1, 366)
+	c.MaxDays = num("DOD_GATE_MAX_DAYS", 366, 1, 366)
 	c.CheckDB = str("DOD_GATE_CHECK_DB", "")
 
 	c.PusinganDays = num("DOD_GATE_PUSINGAN_DAYS", 10, 1, 90)
@@ -237,6 +239,7 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.BJRMin = float64(num("DOD_GATE_BJR_MIN", 3, 1, 100))
 	c.BJRMax = float64(num("DOD_GATE_BJR_MAX", 40, 2, 200))
 	c.BJRUbahPct = num("DOD_GATE_BJR_UBAH_PCT", 20, 1, 1000)
+	c.MangkirBerturut = num("DOD_GATE_MANGKIR_BERTURUT", 5, 1, 60)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {
