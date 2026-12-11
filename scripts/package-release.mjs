@@ -45,6 +45,10 @@ if (!existsSync(join(root, 'dist/web.config'))) fail('dist/web.config tidak ada 
 // One React only: a second copy in another chunk leaves every page blank (db67c9b, 27f2dcf), and HTTP checks pass.
 const reactIn = readdirSync(join(root, 'dist/assets')).filter((f) => f.endsWith('.js') && /Symbol\.for\([`'"]react\.transitional\.element[`'"]\)/.test(readFileSync(join(root, 'dist/assets', f), 'utf8')))
 if (reactIn.length !== 1 || !reactIn[0].startsWith('react-')) fail(`React harus ada di satu chunk react-*.js saja, ditemukan di: ${reactIn.join(', ') || '(tidak ada)'}. Halaman akan kosong.`)
+// And one React module instance inside it: bce83f6 (11 Dec 2026) carried two copies in the react chunk itself, so the
+// hooks of the ui chunk saw a null dispatcher and every page was blank. Not reproducible on a rebuild.
+const reactCopies = readdirSync(join(root, 'dist/assets')).filter((f) => f.endsWith('.js')).reduce((n, f) => n + (readFileSync(join(root, 'dist/assets', f), 'utf8').match(/\.useCallback=function/g) ?? []).length, 0)
+if (reactCopies !== 1) fail(`React harus dimuat satu kali, ditemukan ${reactCopies} salinan modul react di dist/assets. Halaman akan kosong; build ulang.`)
 
 const stage = join(root, 'release', name)
 rmSync(stage, { recursive: true, force: true })
