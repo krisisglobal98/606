@@ -68,7 +68,8 @@ export default function DopimsReportsPage() {
   const [period, setPeriod] = useState(defaultPeriod)
   const [run, setRun] = useState<RunState>({ status: 'idle' })
   const [q, setQ] = useState('')
-  const [closed, setClosed] = useState<Record<string, boolean>>({})
+  // Module folders start closed so the list stays short; a search opens every folder with a match.
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [focus, setFocus] = useState(false)
   // Esc leaves Fokus Tabel (as in Analisis and Laporan Operasional).
   useEffect(() => {
@@ -145,7 +146,7 @@ export default function DopimsReportsPage() {
   const side = sideHidden === '1'
   const head = headHidden === '1'
   const unit = unitOf(run.input?.bu)
-  const isOpen = (m: string) => !!q.trim() || !closed[m]
+  const isOpen = (m: string) => !!q.trim() || !!opened[m]
   // Filter tab: opens the report head (BU and period) and puts the cursor in the BU field.
   const openFilter = () => {
     setFocus(false)
@@ -180,7 +181,7 @@ export default function DopimsReportsPage() {
             <ul>
               {modules.map(([module, items]) => (
                 <li key={module}>
-                  <button type="button" className={o.node} onClick={() => setClosed((c) => ({ ...c, [module]: isOpen(module) }))} aria-expanded={isOpen(module)}>
+                  <button type="button" className={o.node} onClick={() => setOpened((c) => ({ ...c, [module]: !isOpen(module) }))} aria-expanded={isOpen(module)}>
                     {isOpen(module) ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
                     <Folder size={14} aria-hidden />
                     <span>{module}</span>
