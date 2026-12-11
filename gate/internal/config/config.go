@@ -52,6 +52,8 @@ type Config struct {
 	PusinganDaysBU map[string]int
 	// Penerimaan Buah: netto differing from kg estimasi by more than this many percent is flagged SELISIH KG.
 	TerimaSelisihPct int
+	// Taksasi vs Realisasi: accuracy below Min or above Max percent is flagged.
+	TaksasiMinPct, TaksasiMaxPct int
 
 	File string // the env file read, for messages
 }
@@ -218,6 +220,8 @@ func Parse(get func(string) string, file string) (*Config, error) {
 
 	c.PusinganDays = num("DOD_GATE_PUSINGAN_DAYS", 10, 1, 90)
 	c.TerimaSelisihPct = num("DOD_GATE_TERIMA_SELISIH_PCT", 10, 1, 100)
+	c.TaksasiMinPct = num("DOD_GATE_TAKSASI_MIN_PCT", 80, 1, 100)
+	c.TaksasiMaxPct = num("DOD_GATE_TAKSASI_MAX_PCT", 120, 100, 1000)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {
