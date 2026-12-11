@@ -162,7 +162,11 @@ func spbResult(u *route.Unit, raw []spbRow) *Result {
 	out := make([]Row, 0, len(raw))
 	flags := map[string]int{}
 	spbJJG, spbPanen, spbTiket := map[int64]int64{}, map[int64]int64{}, map[int64]int64{}
+	spbEst := map[int64]float64{}
 	for _, x := range raw {
+		if x.kgEst != nil {
+			spbEst[x.id] += *x.kgEst
+		}
 		spbJJG[x.id] += x.jjg
 		spbPanen[x.id] += x.jjgPanen
 		spbTiket[x.id] += x.tiket
@@ -209,10 +213,17 @@ func spbResult(u *route.Unit, raw []spbRow) *Result {
 			row["bjr_aktual"] = Round(netto/float64(x.jjg), 6)
 			row["_netto_jjg"], row["_jjg_netto"] = netto, x.jjg
 		}
-		// Netto vs estimasi only for SPB whose tickets all have a BJR (as per SPB before).
-		if x.kgEst != nil && *x.kgEst > 0 && x.netto != nil && x.tanpaBJRSPB == 0 {
-			row["selisih_estimasi_pct"] = Round((netto-*x.kgEst)*100 / *x.kgEst, 6)
-			row["_selisih_est"], row["_kg_est_netto"] = netto-*x.kgEst, *x.kgEst
+		// Netto vs estimasi only for SPB whose tickets all have a BJR (as per SPB before); every block of such an SPB
+		// takes part (a block without estimate, e.g. TANPA BLOK, with 0) so the sums equal the SPB figures.
+		if spbEst[x.id] > 0 && x.netto != nil && x.tanpaBJRSPB == 0 {
+			est := 0.0
+			if x.kgEst != nil {
+				est = *x.kgEst
+			}
+			row["_selisih_est"], row["_kg_est_netto"] = netto-est, est
+			if est > 0 {
+				row["selisih_estimasi_pct"] = Round((netto-est)*100/est, 6)
+			}
 		}
 		if x.in != nil {
 			// timestamp without time zone: the wall-clock time DOPIMS wrote, shown as is.
