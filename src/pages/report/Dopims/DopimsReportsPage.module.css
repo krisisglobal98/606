@@ -3,170 +3,10 @@
   flex-direction: column;
   gap: var(--gap);
 }
-/* Frame (as Laporan Operasional): [tabs of collapsed panels] [report list] [report]. */
-.wrap {
-  display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: var(--gap);
-  align-items: start;
+/* Page title, placed as the one of Laporan (ReportLayout). */
+.title {
+  padding: 2px 2px 0;
 }
-.wrapNoSide {
-  grid-template-columns: minmax(0, 1fr);
-}
-.wrapRails {
-  grid-template-columns: 44px 248px minmax(0, 1fr);
-}
-.wrapRails.wrapNoSide {
-  grid-template-columns: 44px minmax(0, 1fr);
-}
-.rails {
-  position: sticky;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  min-width: 0;
-}
-
-/* Report list: modules as collapsible groups, reports as plain rows; the chosen one marked by a bar. */
-.tree {
-  position: sticky;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: calc(100vh - 120px);
-}
-.treeHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.treeTitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-}
-.treeTitle small {
-  margin-left: 4px;
-  color: var(--muted);
-  font-weight: 500;
-}
-.treeBody {
-  min-height: 0;
-  margin: 0 -6px;
-  padding: 0 6px;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.tree li + li {
-  margin-top: 2px;
-}
-.subs {
-  margin: 2px 0 6px 7px !important;
-  padding-left: 8px !important;
-  border-left: 1px solid var(--line);
-}
-.node,
-.item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.node:hover,
-.item:hover {
-  background: var(--row-hover);
-}
-.node {
-  font-size: var(--fs-meta);
-  font-weight: 700;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.node span {
-  flex: 1;
-  min-width: 0;
-}
-.node small {
-  font-weight: 500;
-}
-.item {
-  position: relative;
-  font-size: var(--fs-control);
-  line-height: 1.3;
-}
-.itemOn {
-  background: var(--primary-soft);
-  color: var(--primary-strong);
-  font-weight: 600;
-}
-.itemOn::before {
-  content: '';
-  position: absolute;
-  left: -9px;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--primary);
-}
-
-/* Report head: what the report is, then its BU and period. */
-.head {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.headTop {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.headMain {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.eyebrow {
-  font-size: var(--fs-meta);
-  color: var(--muted);
-}
-.headTitle {
-  margin: 0;
-  font-size: var(--fs-section);
-  font-weight: 700;
-}
-.headDesc {
-  margin: 2px 0 0;
-  max-width: 78ch;
-  font-size: var(--fs-control);
-  color: var(--ink-2, var(--muted));
-  line-height: 1.45;
-}
-
 /* Before the first Tampilkan: one quiet line, not a big empty box. */
 .idle {
   display: flex;
@@ -184,7 +24,9 @@
 }
 
 /* Filters: BU wide, the rest compact; the button aligned with the fields. */
+/* BU and period inside the report head (the head itself is Laporan Operasional's). */
 .filters {
+  margin-top: 14px;
   display: grid;
   grid-template-columns: minmax(240px, 2fr) minmax(170px, 1fr) minmax(150px, 1fr) minmax(150px, 1fr) auto;
   gap: 12px;
@@ -200,7 +42,7 @@
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  margin-top: -4px;
+  margin-top: 10px;
 }
 .hint {
   font-size: var(--fs-meta);
@@ -257,34 +99,3 @@
   white-space: nowrap;
 }
 
-/* Narrow screens: one column; the tabs become a row above the content. */
-@media (max-width: 900px) {
-  .wrap,
-  .wrapNoSide,
-  .wrapRails,
-  .wrapRails.wrapNoSide {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .rails,
-  .tree {
-    position: static;
-  }
-  .tree {
-    max-height: none;
-  }
-  .rails {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .rails :global(.edge-tab) {
-    width: auto;
-  }
-  .rails :global(.edge-tab__btn) {
-    flex-direction: row;
-    padding: 6px 10px;
-  }
-  .rails :global(.edge-tab__text) {
-    writing-mode: horizontal-tb;
-    transform: none;
-  }
-}

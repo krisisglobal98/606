@@ -13,7 +13,7 @@ import { tr } from '@/i18n'
  * Group numbers are recomputed from their rows (ratios from their parts); the first level and the grand total use the
  * server's own totals, which count a harvester once per day.
  */
-export function DrillTable({ result, renderCell }: { result: DopimsResult; renderCell: (c: DopimsColumn, row: DopimsRow) => ReactNode }) {
+export function DrillTable({ result, renderCell, maxHeight = '64vh' }: { result: DopimsResult; renderCell: (c: DopimsColumn, row: DopimsRow) => ReactNode; maxHeight?: string }) {
   const drill = useMemo(() => result.drill ?? [], [result.drill])
   const levelCols = drill.map((id) => result.columns.find((c) => c.id === id)).filter((c): c is DopimsColumn => !!c)
   const valueCols = useMemo(() => result.columns.filter((c) => !drill.includes(c.id)), [result.columns, drill])
@@ -56,7 +56,7 @@ export function DrillTable({ result, renderCell }: { result: DopimsResult; rende
           </Button>
         </span>
       </div>
-      <div className={t.wrap} style={{ maxHeight: '64vh' }}>
+      <div className={t.wrap} style={{ maxHeight }}>
         <table className={t.pv}>
           <caption className="sr-only">{result.report.name}</caption>
           <thead>

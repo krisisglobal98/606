@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Download, FileBarChart, Info, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, Download, FileBarChart, FileText, Folder, Info, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { EdgeTab } from '@/components/common/EdgeTab'
@@ -18,6 +18,8 @@ import { formatDate, formatNumber } from '@/utils/format'
 import { cellText, columnHeader, defaultPeriod, flagTone, isFlagged, matchingPreset, presetPeriod, requestProblem, toCsv, type PeriodPreset } from './dopimsMeta'
 import { DrillTable } from './DrillTable'
 import s from './DopimsReportsPage.module.css'
+// The frame (report list, head, edge tabs, focus) is the one of Laporan Operasional: same classes, not a variant.
+import o from '../Operational/Operational.module.css'
 import { tr } from '@/i18n'
 
 const PAGE = 10000
@@ -67,6 +69,14 @@ export default function DopimsReportsPage() {
   const [run, setRun] = useState<RunState>({ status: 'idle' })
   const [q, setQ] = useState('')
   const [closed, setClosed] = useState<Record<string, boolean>>({})
+  const [focus, setFocus] = useState(false)
+  // Esc leaves Fokus Tabel (as in Analisis and Laporan Operasional).
+  useEffect(() => {
+    if (!focus) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setFocus(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focus])
 
   const unitList = useMemo(() => units.data?.units ?? [], [units.data])
   // A remembered BU counts only while it is still in the user's scope.
@@ -120,7 +130,9 @@ export default function DopimsReportsPage() {
 
   const shell = (body: ReactNode) => (
     <div className={s.page}>
-      <h1 className="t-page">{tr('Laporan DOPIMS')}</h1>
+      <div className={s.title}>
+        <h1 className="t-page">{tr('Laporan DOPIMS')}</h1>
+      </div>
       {body}
     </div>
   )
@@ -134,42 +146,53 @@ export default function DopimsReportsPage() {
   const head = headHidden === '1'
   const unit = unitOf(run.input?.bu)
   const isOpen = (m: string) => !!q.trim() || !closed[m]
+  // Filter tab: opens the report head (BU and period) and puts the cursor in the BU field.
+  const openFilter = () => {
+    setFocus(false)
+    setHeadHidden('0')
+    requestAnimationFrame(() => {
+      const el = document.getElementById('dopims-head')
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      el?.querySelector<HTMLElement>('button, input, select')?.focus()
+    })
+  }
   const filterText = bu ? `${unitOf(bu)?.code ?? ''} · ${formatDate(period.dateFrom)} – ${formatDate(period.dateTo)}` : tr('BU belum dipilih')
 
-  return (
-    <div className={[s.wrap, side && s.wrapNoSide, (side || head) && s.wrapRails].filter(Boolean).join(' ')}>
-      {(side || head) && (
-        <div className={s.rails}>
-          {side && <EdgeTab icon={<PanelLeftOpen size={16} aria-hidden />} label={tr('Daftar Laporan')} controls="dopims-list" onClick={() => setSideHidden('0')} />}
-          {head && <EdgeTab icon={<SlidersHorizontal size={16} aria-hidden />} label={tr('BU dan Periode')} title={filterText} on={stale} controls="dopims-head" onClick={() => setHeadHidden('0')} />}
-        </div>
-      )}
+  return shell(
+    <div className={[o.wrap, side && o.wrapNoSide, focus && o.wrapFocus].filter(Boolean).join(' ')}>
+      <div className={o.rails} hidden={focus}>
+        {side && <EdgeTab icon={<PanelLeftOpen size={16} aria-hidden />} label={tr('Daftar Laporan')} controls="dopims-list" onClick={() => setSideHidden('0')} />}
+        {head && <EdgeTab icon={<PanelLeftOpen size={16} aria-hidden />} label={tr('Info Laporan')} controls="dopims-head" onClick={() => setHeadHidden('0')} />}
+        <EdgeTab icon={<SlidersHorizontal size={16} aria-hidden />} label={tr('Filter')} title={filterText} on={stale} onClick={openFilter} />
+      </div>
 
       {!side && (
-        <Card className={s.tree} id="dopims-list" aria-label={tr('Daftar laporan')}>
-          <div className={s.treeHead}>
-            <h1 className={s.treeTitle}>{tr('Laporan DOPIMS')} <small>{list.length}</small></h1>
+        <Card className={o.tree} id="dopims-list" aria-label={tr('Daftar laporan')} hidden={focus}>
+          <div className={o.treeHead}>
+            <h2 className={o.treeTitle}>{tr('Daftar Laporan')} <small>{list.length}</small></h2>
             <button type="button" className="icon-btn" onClick={() => setSideHidden('1')} aria-label={tr('Ciutkan {0}', tr('Daftar Laporan'))} title={tr('Ciutkan {0}', tr('Daftar Laporan'))}>
               <PanelLeftClose size={16} />
             </button>
           </div>
           <SearchInput value={q} onChange={setQ} placeholder={tr('Cari laporan…')} label={tr('Cari laporan')} />
-          <nav className={s.treeBody} aria-label={tr('Laporan')}>
+          <nav className={o.treeBody} aria-label={tr('Laporan')}>
             {!modules.length && <p className="t-meta">{tr('Tidak ada laporan yang cocok.')}</p>}
             <ul>
               {modules.map(([module, items]) => (
                 <li key={module}>
-                  <button type="button" className={s.node} onClick={() => setClosed((c) => ({ ...c, [module]: isOpen(module) }))} aria-expanded={isOpen(module)}>
+                  <button type="button" className={o.node} onClick={() => setClosed((c) => ({ ...c, [module]: isOpen(module) }))} aria-expanded={isOpen(module)}>
                     {isOpen(module) ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                    <Folder size={14} aria-hidden />
                     <span>{module}</span>
                     <small>{items.length}</small>
                   </button>
                   {isOpen(module) && (
-                    <ul className={s.subs}>
+                    <ul className={o.subs}>
                       {items.map((r) => (
-                        <li key={r.id}>
-                          <button type="button" className={`${s.item}${r.id === report.id ? ` ${s.itemOn}` : ''}`} aria-current={r.id === report.id ? 'page' : undefined} onClick={() => choose(r.id)} title={r.description}>
-                            {r.name}
+                        <li key={r.id} className={o.reportRow}>
+                          <button type="button" className={`${o.report}${r.id === report.id ? ` ${o.reportOn}` : ''}`} aria-current={r.id === report.id ? 'page' : undefined} onClick={() => choose(r.id)} title={r.description}>
+                            <FileText size={14} aria-hidden />
+                            <span>{r.name}</span>
                           </button>
                         </li>
                       ))}
@@ -182,18 +205,20 @@ export default function DopimsReportsPage() {
         </Card>
       )}
 
-      <div className={s.main}>
+      <div className={o.main}>
         {!head && (
-          <Card id="dopims-head" className={s.head}>
-            <div className={s.headTop}>
-              <div className={s.headMain}>
-                <span className={s.eyebrow}>{report.module}</span>
-                <h2 className={s.headTitle}>{report.name}</h2>
-                <p className={s.headDesc}>{report.description}</p>
+          <Card id="dopims-head" hidden={focus}>
+            <div className={o.head}>
+              <div className={o.headMain}>
+                <h2 className={o.headTitle}>{report.name}</h2>
+                <p className="t-meta">{report.module} · {tr('Periode paling panjang {0} hari', report.maxDays)}</p>
+                <p className="t-meta">{report.description}</p>
               </div>
-              <button type="button" className="icon-btn" onClick={() => setHeadHidden('1')} aria-label={tr('Ciutkan {0}', tr('BU dan Periode'))} title={tr('Ciutkan {0}', tr('BU dan Periode'))}>
-                <PanelLeftClose size={16} />
-              </button>
+              <div className={o.headActions}>
+                <button type="button" className="icon-btn" onClick={() => setHeadHidden('1')} aria-label={tr('Ciutkan {0}', tr('Info Laporan'))} title={tr('Ciutkan {0}', tr('Info Laporan'))}>
+                  <PanelLeftClose size={16} />
+                </button>
+              </div>
             </div>
             <form className={s.filters} onSubmit={show}>
               <SearchableSelect label={tr('BU')} value={bu} options={unitOptions} onChange={(v) => { setSavedBu(v); setAfdeling('') }} placeholder={tr('Pilih BU')} searchPlaceholder={tr('Cari kode atau nama BU')} />
@@ -222,14 +247,12 @@ export default function DopimsReportsPage() {
                 ]}
                 onChange={(v) => v && setPeriod(presetPeriod(v))}
               />
-              <span className={`${s.hint}${(problem && bu) || stale ? ` ${s.hintBad}` : ''}`}>
-                {problem && bu ? problem : stale ? tr('BU atau periode berubah: tekan Tampilkan untuk membaca ulang') : tr('Periode paling panjang {0} hari', report.maxDays)}
-              </span>
+              {((problem && bu) || stale) && <span className={`${s.hint} ${s.hintBad}`}>{problem && bu ? problem : tr('BU atau periode berubah: tekan Tampilkan untuk membaca ulang')}</span>}
             </div>
           </Card>
         )}
 
-        <ResultCard run={run} onDownload={download} named={head} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} />
+        <ResultCard run={run} onDownload={download} named={head || focus} focus={focus} onToggleFocus={() => setFocus((f) => !f)} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} />
       </div>
     </div>
   )
@@ -257,7 +280,7 @@ function cell(c: DopimsColumn, row: DopimsRow) {
 }
 
 /** named: the report head is collapsed, so the result carries the report's name. */
-function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDownload: () => void; unitLabel: string; named: boolean }) {
+function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }: { run: RunState; onDownload: () => void; unitLabel: string; named: boolean; focus: boolean; onToggleFocus: () => void }) {
   const r = run.result
   const [view, setView] = useState<'drill' | 'ringkasan' | 'detail'>('drill')
   const [onlyFlagged, setOnlyFlagged] = useState(false)
@@ -307,7 +330,14 @@ function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDo
     <Card
       title={named ? r.report.name : tr('Hasil')}
       subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', run.at ? clock(run.at) : '–', formatNumber(r.meta.durationMs))}`}
-      actions={<Button size="sm" icon={<Download size={14} />} onClick={onDownload} disabled={!allRows.length}>{tr('Unduh CSV')}</Button>}
+      actions={
+        <>
+          <Button size="sm" icon={<Download size={14} />} onClick={onDownload} disabled={!allRows.length}>{tr('Unduh CSV')}</Button>
+          <Button size="sm" icon={focus ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />} onClick={onToggleFocus} aria-pressed={focus} title={focus ? tr('Keluar dari Fokus Tabel (Esc)') : tr('Tabel memenuhi workspace')}>
+            {focus ? tr('Keluar Fokus') : tr('Fokus Tabel')}
+          </Button>
+        </>
+      }
     >
       {allRows.length === 0 ? (
         <EmptyState title={tr('Tidak ada data pada periode ini')} message={tr('Coba periode lain atau pilih semua afdeling.')} />
@@ -349,7 +379,7 @@ function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDo
           </div>
 
           {shown === 'drill' ? (
-            <DrillTable result={r} renderCell={cell} />
+            <DrillTable result={r} renderCell={cell} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />
           ) : shown === 'ringkasan' ? (
             <div className="dtable-wrap">
               <table className={`dtable ${s.sum}`}>
@@ -388,7 +418,7 @@ function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDo
               pageSize={100}
               pageSizes={[100, 250, 500]}
               pageSizeKey="dod.dopims.pageSize"
-              maxHeight="62vh"
+              maxHeight={focus ? 'calc(100vh - 300px)' : '62vh'}
               resetKey={onlyFlagged ? 'flagged' : 'all'}
             />
           )}
