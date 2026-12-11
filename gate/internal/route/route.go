@@ -129,7 +129,9 @@ type Unit struct {
 	EmpTypes map[int64]string `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
-	loaded  time.Time
+	// nikOf reads the NIK of workinfo ids from the master (workers of other BUs); nil in tests.
+	nikOf  func(ctx context.Context, ids []int64) (map[int64]string, error)
+	loaded time.Time
 }
 
 func (u *Unit) Division(id int64) (Division, bool) { d, ok := u.divByID[id]; return d, ok }
@@ -139,6 +141,19 @@ func (u *Unit) DivisionIDs() []int64 {
 	out := make([]int64, len(u.Divisions))
 	for i, d := range u.Divisions {
 		out[i] = d.ID
+	}
+	return out
+}
+
+// OtherNIKs: NIK of workinfo ids that are not workers of this BU (only id and nik are read), from the master;
+// empty when it cannot be read.
+func (u *Unit) OtherNIKs(ctx context.Context, ids []int64) map[int64]string {
+	if u.nikOf == nil || len(ids) == 0 {
+		return map[int64]string{}
+	}
+	out, err := u.nikOf(ctx, ids)
+	if err != nil {
+		return map[int64]string{}
 	}
 	return out
 }
@@ -273,6 +288,26 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
 		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, loaded: time.Now()}
+	u.nikOf = func(ctx context.Context, ids []int64) (map[int64]string, error) {
+		out := map[int64]string{}
+		err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT id, COALESCE(nik, '') FROM ms_employee_workinfo WHERE id = ANY($1::bigint[])`, ids)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id int64
+				var nik string
+				if err := rows.Scan(&id, &nik); err != nil {
+					return err
+				}
+				out[id] = nik
+			}
+			return rows.Err()
+		})
+		return out, err
+	}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
