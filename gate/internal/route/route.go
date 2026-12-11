@@ -54,6 +54,12 @@ type Tool struct {
 	Category string
 }
 
+// AttendanceCode is one attendance code (ms_attendancecode), e.g. HD HADIR, MG MINGGU.
+type AttendanceCode struct {
+	Code string
+	Name string
+}
+
 // Material is one item of the material master (mst_material_oracle), by item_code.
 type Material struct {
 	Name string
@@ -97,6 +103,9 @@ type Unit struct {
 	// Tools: the tool master (all BUs), id → item and category. ToolsErr: why it could not be read.
 	Tools    map[int64]Tool `json:"-"`
 	ToolsErr string         `json:"-"`
+	// AttCodes: attendance codes (all BUs), id → code and name. AttCodesErr: why they could not be read.
+	AttCodes    map[int64]AttendanceCode `json:"-"`
+	AttCodesErr string                   `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	loaded  time.Time
@@ -209,7 +218,7 @@ func New(run Runner, masterDB, prefix string, ttl time.Duration, exists func(con
 func (r *Router) Unit(ctx context.Context, id int64) (*Unit, error) {
 	r.mu.Lock()
 	// A BU whose grading master could not be read is reloaded after a minute, so a later GRANT takes effect soon.
-	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl && (u.GradingErr == "" && u.ToolsErr == "" || time.Since(u.loaded) < time.Minute) {
+	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl && (u.GradingErr == "" && u.ToolsErr == "" && u.AttCodesErr == "" || time.Since(u.loaded) < time.Minute) {
 		r.mu.Unlock()
 		return u, nil
 	}
@@ -242,7 +251,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -354,6 +363,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.Grading, u.GradingErr = loadGrading(ctx, tx)
 		u.Materials, u.MaterialsErr = loadMaterials(ctx, tx)
 		u.Tools, u.ToolsErr = loadTools(ctx, tx)
+		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
 		return nil
 	})
 	if err != nil {
@@ -442,6 +452,24 @@ func loadTools(ctx context.Context, tx pgx.Tx) (map[int64]Tool, string) {
 	return out, ""
 }
 
+// loadAttCodes reads the attendance codes in a savepoint; without the privilege it returns why.
+func loadAttCodes(ctx context.Context, tx pgx.Tx) (map[int64]AttendanceCode, string) {
+	out := map[int64]AttendanceCode{}
+	err := savepointQuery(ctx, tx, `SELECT id, COALESCE(code, ''), COALESCE(name, '') FROM ms_attendancecode WHERE is_deleted = false`, func(rows pgx.Rows) error {
+		var id int64
+		var c AttendanceCode
+		if err := rows.Scan(&id, &c.Code, &c.Name); err != nil {
+			return err
+		}
+		out[id] = c
+		return nil
+	})
+	if err != nil {
+		return map[int64]AttendanceCode{}, "kode absensi (ms_attendancecode) belum bisa dibaca: " + err.Error()
+	}
+	return out, ""
+}
+
 // loadGrading reads the mill grading parameters and their units, each in a savepoint: without the privilege (the
 // grant comes later than the other tables) it returns why instead of failing the whole BU.
 func loadGrading(ctx context.Context, tx pgx.Tx) (map[int64]GradingParam, string) {
@@ -497,7 +525,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
