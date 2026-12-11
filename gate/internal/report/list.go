@@ -46,6 +46,67 @@ type List struct {
 	// people: row fields "_<x>" holding ms_employee_workinfo ids; Run sets nik_<x> and nama_<x> (workers of other BUs
 	// get their NIK from the master, without a name; 0 → "-", unknown → "#id").
 	people []string
+	// db "master": sql runs on the organization master (after checking masterNeeds there); "" = the PT database.
+	db          string
+	masterNeeds []Need
+	// enrich: adds fields from another source after the rows are read (tx = the PT database); returns extra notes.
+	enrich func(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params, rows []Row) ([]string, error)
+}
+
+// masterMissing: the needed master columns that are absent or not readable ("" = all fine).
+func masterMissing(ctx context.Context, tx pgx.Tx, needs []Need) (string, error) {
+	var out []string
+	for _, n := range needs {
+		rows, err := tx.Query(ctx, `SELECT c FROM unnest($3::text[]) c WHERE NOT EXISTS (
+  SELECT 1 FROM pg_attribute a JOIN pg_class t ON t.oid = a.attrelid JOIN pg_namespace s ON s.oid = t.relnamespace
+  WHERE s.nspname = $1 AND t.relname = $2 AND a.attname = c AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege(t.oid, a.attnum, 'SELECT'))`,
+			n.Schema, n.Table, n.Columns)
+		if err != nil {
+			return "", err
+		}
+		var cols []string
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return "", err
+			}
+			cols = append(cols, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		if len(cols) > 0 {
+			out = append(out, n.Table+" ("+strings.Join(cols, ", ")+")")
+		}
+	}
+	return strings.Join(out, "; "), nil
+}
+
+// usernames: ms_user_header id → username from the master (only id and username are read).
+func usernames(ctx context.Context, u *route.Unit, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := u.Master(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id, COALESCE(username, '') FROM ms_user_header WHERE id = ANY($1::bigint[])`, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var n string
+			if err := rows.Scan(&id, &n); err != nil {
+				return err
+			}
+			out[id] = n
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // resolvePeople fills nik_<x> / nama_<x> of the people fields.
@@ -92,53 +153,81 @@ func (l List) Needs() []Need       { return l.needs }
 func (l List) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Result, error) {
 	filtered := p.Division != 0 || len(p.Only) > 0
 	if filtered && l.scope == "bu" {
-		return nil, &DisabledError{Msg: "Laporan ini tingkat BU (keuangan) dan tidak bisa dibatasi per afdeling; minta akses seluruh BU atau jalankan tanpa filter afdeling."}
+		return nil, &DisabledError{Msg: "Laporan ini tingkat BU dan tidak bisa dibatasi per afdeling; minta akses seluruh BU atau jalankan tanpa filter afdeling."}
 	}
 	if l.masters != nil {
 		if why := l.masters(u); why != "" {
 			return nil, &DisabledError{Msg: "Laporan ini belum bisa dijalankan: " + why}
 		}
 	}
-	rows, err := tx.Query(ctx, l.sql, l.args(u, p)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	names := []string{}
-	for _, f := range rows.FieldDescriptions() {
-		names = append(names, f.Name)
-	}
 	keep := func(Row) bool { return true }
 	if filtered {
 		keep = l.keeper(u, p)
 	}
 	var out []Row
-	for rows.Next() {
-		vals, err := rows.Values()
+	read := func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, l.sql, l.args(u, p)...)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		r := Row{}
-		for i, v := range vals {
-			switch x := v.(type) {
-			case int32:
-				v = int64(x)
-			case float64:
-				v = Round(x, 6)
+		defer rows.Close()
+		names := []string{}
+		for _, f := range rows.FieldDescriptions() {
+			names = append(names, f.Name)
+		}
+		for rows.Next() {
+			vals, err := rows.Values()
+			if err != nil {
+				return err
 			}
-			r[names[i]] = v
+			r := Row{}
+			for i, v := range vals {
+				switch x := v.(type) {
+				case int32:
+					v = int64(x)
+				case int16:
+					v = int64(x)
+				case float64:
+					v = Round(x, 6)
+				}
+				r[names[i]] = v
+			}
+			if keep(r) {
+				out = append(out, r)
+			}
 		}
-		if !keep(r) {
-			continue
-		}
-		out = append(out, r)
+		return rows.Err()
 	}
-	if err := rows.Err(); err != nil {
+	var err error
+	if l.db == "master" {
+		err = u.Master(ctx, func(mtx pgx.Tx) error {
+			miss, err := masterMissing(ctx, mtx, l.masterNeeds)
+			if err != nil {
+				return err
+			}
+			if miss != "" {
+				return &DisabledError{Msg: "Laporan ini belum bisa dijalankan: master DOPIMS belum memberi akses ke " + miss + "."}
+			}
+			return read(mtx)
+		})
+	} else {
+		err = read(tx)
+	}
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
 	l.resolvePeople(ctx, u, out)
-	return l.result(u, out), nil
+	var more []string
+	if l.enrich != nil {
+		if more, err = l.enrich(ctx, tx, u, p, out); err != nil {
+			return nil, err
+		}
+	}
+	res := l.result(u, out)
+	if len(more) > 0 {
+		res.Notes = append(res.Notes, more...)
+	}
+	return res, nil
 }
 
 // keeper: whether a row belongs to the afdeling of the filter or scope (unknown workers are left out).

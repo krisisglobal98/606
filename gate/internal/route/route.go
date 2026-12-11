@@ -156,7 +156,9 @@ type Unit struct {
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	// nikOf reads the NIK of workinfo ids from the master (workers of other BUs); nil in tests.
-	nikOf  func(ctx context.Context, ids []int64) (map[int64]string, error)
+	nikOf func(ctx context.Context, ids []int64) (map[int64]string, error)
+	// master runs fn in a read-only transaction on the organization master (nil in tests).
+	master func(ctx context.Context, fn func(pgx.Tx) error) error
 	loaded time.Time
 }
 
@@ -314,6 +316,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
 		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, JobCodes: map[int64]string{}, loaded: time.Now()}
+	u.master = func(ctx context.Context, fn func(pgx.Tx) error) error { return r.run(ctx, r.masterDB, fn) }
 	u.nikOf = func(ctx context.Context, ids []int64) (map[int64]string, error) {
 		out := map[int64]string{}
 		err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
@@ -744,4 +747,16 @@ func loadBatch6(ctx context.Context, tx pgx.Tx, u *Unit) {
 	}); err != nil {
 		u.JobCodesErr = "master kegiatan (ms_jobcode) belum bisa dibaca: " + err.Error()
 	}
+}
+
+// ErrNoMaster: the unit has no master connection (tests).
+var ErrNoMaster = errors.New("master DOPIMS tidak tersedia")
+
+// Master runs fn in a read-only transaction on the organization master (reports over master tables: approval,
+// user access, activity log, devices).
+func (u *Unit) Master(ctx context.Context, fn func(pgx.Tx) error) error {
+	if u.master == nil {
+		return ErrNoMaster
+	}
+	return u.master(ctx, fn)
 }
