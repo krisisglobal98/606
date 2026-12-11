@@ -26,14 +26,23 @@ func TestPersonalNIKLatestWorkinfo(t *testing.T) {
 	u := unit()
 	u.Employees[10] = route.Employee{NIK: "OLD", Name: "Sari", EmployeeID: 500}
 	u.Employees[12] = route.Employee{NIK: "NEW", Name: "Sari", EmployeeID: 500}
-	if nik, name := personalNIK(u, "500"); nik != "NEW" || name != "Sari" {
-		t.Fatalf("got %s %s", nik, name)
+	if nik, name, other := personalNIK(u, "500"); nik != "NEW" || name != "Sari" || other != 0 {
+		t.Fatalf("got %s %s %d", nik, name, other)
 	}
-	if nik, _ := personalNIK(u, "999"); nik != "999" {
-		t.Fatalf("unknown id: %s", nik)
+	if nik, _, other := personalNIK(u, "999"); nik != "999" || other != 999 {
+		t.Fatalf("unknown id: %s %d", nik, other)
 	}
-	if nik, _ := personalNIK(u, " "); nik != "-" {
+	if nik, _, other := personalNIK(u, "abc"); nik != "abc" || other != 0 {
+		t.Fatalf("text: %s %d", nik, other)
+	}
+	if nik, _, _ := personalNIK(u, " "); nik != "-" {
 		t.Fatalf("empty: %s", nik)
+	}
+	// Another BU's worker without a master connection (tests): the id stays, with a note.
+	rows := []Row{{"_pmandor": "500", "_ppekerja": "999"}}
+	notes, err := personalPeople(context.Background(), nil, u, Params{}, rows)
+	if err != nil || len(notes) != 1 || rows[0]["nik_mandor"] != "NEW" || rows[0]["nik_pekerja"] != "999" {
+		t.Fatalf("people: %v %v %v", notes, err, rows[0])
 	}
 }
 

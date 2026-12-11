@@ -1,8 +1,11 @@
 package report
 
 import (
+	"context"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"dod/gate/internal/route"
 )
@@ -368,38 +371,95 @@ func InspeksiBibit() List {
 			r["batch"], _ = batchLabel(u, r["_batch"])
 			r["batch_id"] = itoa(r["_batch"])
 			r["kegiatan"] = jobCode(u, r["_job"])
-			r["nik_mandor"], r["nama_mandor"] = personalNIK(u, r["_pmandor"])
-			r["nik_pekerja"], r["nama_pekerja"] = personalNIK(u, r["_ppekerja"])
 		},
-		post:  func(_ *route.Unit, rows []Row) []Row { batchKeys(rows); return rows },
-		drill: []string{"afdeling", "batch_key", "transcode"}, group: "afdeling_id", label: "afdeling", order: []string{"afdeling", "batch_key", "tgl", "transcode"},
+		enrich: personalPeople,
+		post:   func(_ *route.Unit, rows []Row) []Row { batchKeys(rows); return rows },
+		drill:  []string{"afdeling", "batch_key", "transcode"}, group: "afdeling_id", label: "afdeling", order: []string{"afdeling", "batch_key", "tgl", "transcode"},
 		notes: []string{"Satu baris per inspeksi bibitan. Titik diperiksa = jumlah rincian. Mandor dan pekerja tersimpan sebagai id karyawan; NIK diambil dari data kerja karyawan itu (yang terbaru)."},
 		empty: "Belum ada inspeksi bibitan pada periode ini.",
 	}
 }
 
-// personalNIK: the NIK and name of an ms_employee_personal id given as text (its latest workinfo of the BU); a text
-// that is no known id is shown as it is.
-func personalNIK(u *route.Unit, v any) (string, string) {
+// personalPeople sets nik_/nama_ of the bibitan mandor and worker (ms_employee_personal ids as text): the latest
+// workinfo of the BU, else (a worker moved between BUs) the latest workinfo of any BU from the master, NIK only;
+// a text that is no known id is shown as it is.
+func personalPeople(ctx context.Context, _ pgx.Tx, u *route.Unit, _ Params, rows []Row) ([]string, error) {
+	type ref struct {
+		r    Row
+		stem string
+		pid  int64
+	}
+	var todo []ref
+	seen := map[int64]bool{}
+	var ids []int64
+	for _, r := range rows {
+		for _, f := range [][2]string{{"_pmandor", "mandor"}, {"_ppekerja", "pekerja"}} {
+			nik, name, pid := personalNIK(u, r[f[0]])
+			r["nik_"+f[1]], r["nama_"+f[1]] = nik, name
+			if pid != 0 {
+				todo = append(todo, ref{r, f[1], pid})
+				if !seen[pid] {
+					seen[pid] = true
+					ids = append(ids, pid)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	found := map[int64]string{}
+	err := u.Master(ctx, func(tx pgx.Tx) error {
+		q, err := tx.Query(ctx, `SELECT DISTINCT ON (employee_id) employee_id, COALESCE(nik, '') FROM ms_employee_workinfo
+WHERE employee_id = ANY($1::bigint[]) ORDER BY employee_id, id DESC`, ids)
+		if err != nil {
+			return err
+		}
+		defer q.Close()
+		for q.Next() {
+			var id int64
+			var nik string
+			if err := q.Scan(&id, &nik); err != nil {
+				return err
+			}
+			found[id] = strings.TrimSpace(nik)
+		}
+		return q.Err()
+	})
+	if err != nil { // the report still works: the stored text is shown
+		return []string{"NIK pekerja BU lain belum bisa dibaca dari master; ditampilkan id karyawannya."}, nil
+	}
+	for _, t := range todo {
+		if n := found[t.pid]; n != "" {
+			t.r["nik_"+t.stem] = n
+		}
+	}
+	return nil, nil
+}
+
+// personalNIK: the NIK and name of an ms_employee_personal id given as text (its latest workinfo of the BU); not
+// found: the text as it is, and the id to look up in other BUs (0 when the text is no id).
+func personalNIK(u *route.Unit, v any) (string, string, int64) {
 	s, _ := v.(string)
 	s = strings.TrimSpace(s)
 	if s == "" || s == "-" {
-		return "-", "-"
+		return "-", "-", 0
 	}
 	pid, err := strconv.ParseInt(s, 10, 64)
-	if err == nil {
-		var best int64
-		var e route.Employee
-		for id, x := range u.Employees {
-			if x.EmployeeID == pid && id > best {
-				best, e = id, x
-			}
-		}
-		if best != 0 {
-			return dashed(e.NIK), dashed(e.Name)
+	if err != nil {
+		return s, "-", 0
+	}
+	var best int64
+	var e route.Employee
+	for id, x := range u.Employees {
+		if x.EmployeeID == pid && id > best {
+			best, e = id, x
 		}
 	}
-	return s, "-"
+	if best != 0 {
+		return dashed(e.NIK), dashed(e.Name), 0
+	}
+	return s, "-", pid
 }
 
 // EDSampling: harvest ticket sampling (ED) per harvest date × afdeling.
