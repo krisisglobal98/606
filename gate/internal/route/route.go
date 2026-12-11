@@ -189,7 +189,8 @@ func New(run Runner, masterDB, prefix string, ttl time.Duration, exists func(con
 // Unit returns the BU with its database and master data (cached for ttl).
 func (r *Router) Unit(ctx context.Context, id int64) (*Unit, error) {
 	r.mu.Lock()
-	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl {
+	// A BU whose grading master could not be read is reloaded after a minute, so a later GRANT takes effect soon.
+	if u, ok := r.units[id]; ok && time.Since(u.loaded) < r.ttl && (u.GradingErr == "" || time.Since(u.loaded) < time.Minute) {
 		r.mu.Unlock()
 		return u, nil
 	}
