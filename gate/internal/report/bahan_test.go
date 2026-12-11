@@ -14,7 +14,7 @@ func TestBahanMergeFlagsAndGroups(t *testing.T) {
 		{budiv: 11, act: 7, item: "GLY"}: {real: fv(414.73), ren: fv(121.5), nProgress: 59, nBlk: 55, ha: 414.73},
 		{budiv: 11, act: 8, item: "GLY"}: {ren: fv(100)},
 		{budiv: 12, act: 7, item: "GLY"}: {real: fv(10), nProgress: 2, nBlk: 2, ha: 5, belum: 1},
-		{act: 9, item: "UREA"}: {ren: fv(50)},
+		{act: 9, item: "UREA"}:           {ren: fv(50)},
 	}
 	names := map[int64]rkhName{7: {"1010002", "SEMPROT PIRINGAN"}}
 	res := bahanResult(u, acc, names)
