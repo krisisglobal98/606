@@ -60,10 +60,15 @@ type AttendanceCode struct {
 	Name string
 }
 
-// Employee is what DOD may show of a worker (owner decision 11 Dec 2026): NIK and name only.
+// Employee is one ms_employee_workinfo row: what DOD may show of a worker (owner decision 11 Dec 2026: NIK and name
+// only) and the work facts headcount needs (no salary or personal data).
 type Employee struct {
-	NIK  string
-	Name string
+	NIK        string
+	Name       string
+	EmployeeID int64  // ms_employee_personal id (a person may hold several workinfo rows)
+	Join, Term string // join_date / termination_date, YYYY-MM-DD; "" when empty
+	DivisionID int64  // ms_division.id
+	TypeID     int64  // ms_employee_type.id
 }
 
 // Material is one item of the material master (mst_material_oracle), by item_code.
@@ -116,6 +121,10 @@ type Unit struct {
 	// EmployeesErr: why they could not be read.
 	Employees    map[int64]Employee `json:"-"`
 	EmployeesErr string             `json:"-"`
+	// DivCodes: code of every ms_division (also afdeling of other BUs a worker's data may name).
+	DivCodes map[int64]string `json:"-"`
+	// EmpTypes: ms_employee_type id → name (all BUs).
+	EmpTypes map[int64]string `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	loaded  time.Time
@@ -261,7 +270,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -355,6 +364,21 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, '') FROM ms_division`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var did int64
+			var code string
+			if err := rows.Scan(&did, &code); err != nil {
+				return err
+			}
+			u.DivCodes[did] = code
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, '') FROM ms_businessunit`)
 		if err != nil {
 			return err
@@ -374,7 +398,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.Materials, u.MaterialsErr = loadMaterials(ctx, tx)
 		u.Tools, u.ToolsErr = loadTools(ctx, tx)
 		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
-		u.Employees, u.EmployeesErr = loadEmployees(ctx, tx, id)
+		u.Employees, u.EmpTypes, u.EmployeesErr = loadEmployees(ctx, tx, id)
 		return nil
 	})
 	if err != nil {
@@ -464,24 +488,39 @@ func loadTools(ctx context.Context, tx pgx.Tx) (map[int64]Tool, string) {
 }
 
 // loadEmployees reads NIK and name of the BU's workers in a savepoint; without the privilege it returns why.
-func loadEmployees(ctx context.Context, tx pgx.Tx, bu int64) (map[int64]Employee, string) {
+func loadEmployees(ctx context.Context, tx pgx.Tx, bu int64) (map[int64]Employee, map[int64]string, string) {
 	out := map[int64]Employee{}
-	q := fmt.Sprintf(`SELECT w.id, COALESCE(w.nik, ''), COALESCE(p.full_name, '')
+	q := fmt.Sprintf(`SELECT w.id, COALESCE(w.nik, ''), COALESCE(p.full_name, ''), COALESCE(w.employee_id, 0),
+			COALESCE(to_char(w.join_date, 'YYYY-MM-DD'), ''), COALESCE(to_char(w.termination_date, 'YYYY-MM-DD'), ''),
+			COALESCE(w.division_id, 0), COALESCE(w.employee_type_id, 0)
 		FROM ms_employee_workinfo w LEFT JOIN ms_employee_personal p ON p.id = w.employee_id
 		WHERE w.businessunit_id = %d`, bu)
 	err := savepointQuery(ctx, tx, q, func(rows pgx.Rows) error {
 		var id int64
 		var e Employee
-		if err := rows.Scan(&id, &e.NIK, &e.Name); err != nil {
+		if err := rows.Scan(&id, &e.NIK, &e.Name, &e.EmployeeID, &e.Join, &e.Term, &e.DivisionID, &e.TypeID); err != nil {
 			return err
 		}
 		out[id] = e
 		return nil
 	})
 	if err != nil {
-		return map[int64]Employee{}, "NIK dan nama karyawan (ms_employee_workinfo, ms_employee_personal) belum bisa dibaca: " + err.Error()
+		return map[int64]Employee{}, map[int64]string{}, "data karyawan (ms_employee_workinfo, ms_employee_personal) belum bisa dibaca: " + err.Error()
 	}
-	return out, ""
+	types := map[int64]string{}
+	err = savepointQuery(ctx, tx, `SELECT id, COALESCE(name, '') FROM ms_employee_type`, func(rows pgx.Rows) error {
+		var id int64
+		var n string
+		if err := rows.Scan(&id, &n); err != nil {
+			return err
+		}
+		types[id] = n
+		return nil
+	})
+	if err != nil {
+		return out, map[int64]string{}, "jenis karyawan (ms_employee_type) belum bisa dibaca: " + err.Error()
+	}
+	return out, types, ""
 }
 
 // loadAttCodes reads the attendance codes in a savepoint; without the privilege it returns why.
@@ -557,7 +596,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
