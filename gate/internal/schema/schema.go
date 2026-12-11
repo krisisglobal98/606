@@ -20,13 +20,16 @@ func Missing(ctx context.Context, tx pgx.Tx, needs []report.Need) ([]string, err
 	for _, n := range needs {
 		key := n.Schema + "." + n.Table
 		var readable *bool
-		var cols []string
+		var cols, granted []string
+		// A table may be granted per column (DOPIMS grants only the columns a report needs): readable then means
+		// every needed column can be read.
 		err := tx.QueryRow(ctx, `SELECT has_table_privilege(c.oid, 'SELECT'),
-				COALESCE(array_agg(a.attname::text) FILTER (WHERE a.attnum > 0 AND NOT a.attisdropped), '{}')
+				COALESCE(array_agg(a.attname::text) FILTER (WHERE a.attnum > 0 AND NOT a.attisdropped), '{}'),
+				COALESCE(array_agg(a.attname::text) FILTER (WHERE a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege(c.oid, a.attnum, 'SELECT')), '{}')
 			FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
 			LEFT JOIN pg_attribute a ON a.attrelid = c.oid
 			WHERE s.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
-			GROUP BY c.oid`, n.Schema, n.Table).Scan(&readable, &cols)
+			GROUP BY c.oid`, n.Schema, n.Table).Scan(&readable, &cols, &granted)
 		if err == pgx.ErrNoRows {
 			if !seen[key] {
 				out = append(out, key+" (tabel tidak ada)")
@@ -37,19 +40,34 @@ func Missing(ctx context.Context, tx pgx.Tx, needs []report.Need) ([]string, err
 		if err != nil {
 			return nil, err
 		}
-		if readable != nil && !*readable && !seen[key] {
-			out = append(out, key+" (tidak bisa dibaca akun dod-gate)")
-			seen[key] = true
-		}
-		have := map[string]bool{}
+		have, can := map[string]bool{}, map[string]bool{}
 		for _, c := range cols {
 			have[c] = true
 		}
+		for _, c := range granted {
+			can[c] = true
+		}
+		tableOK := readable != nil && *readable
+		var unreadable []string
 		for _, c := range n.Columns {
-			if k := key + "." + c; !have[c] && !seen[k] {
-				out = append(out, k)
-				seen[k] = true
+			k := key + "." + c
+			switch {
+			case !have[c]:
+				if !seen[k] {
+					out = append(out, k)
+					seen[k] = true
+				}
+			case !tableOK && !can[c]:
+				unreadable = append(unreadable, c)
 			}
+		}
+		if len(unreadable) > 0 && !seen[key] {
+			if len(granted) == 0 {
+				out = append(out, key+" (tidak bisa dibaca akun dod-gate)")
+			} else {
+				out = append(out, key+" (kolom "+strings.Join(unreadable, ", ")+" tidak bisa dibaca akun dod-gate)")
+			}
+			seen[key] = true
 		}
 	}
 	sort.Strings(out)

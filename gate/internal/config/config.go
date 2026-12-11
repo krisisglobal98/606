@@ -58,6 +58,8 @@ type Config struct {
 	RKHMinPct int
 	// Outstanding Verifikasi: progress waiting longer than this many days is flagged.
 	VerifUmurDays int
+	// Kepatuhan Alat & APD: a date × afdeling below this percent of tools checked is flagged.
+	AlatMinPct int
 
 	File string // the env file read, for messages
 }
@@ -228,6 +230,7 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.TaksasiMaxPct = num("DOD_GATE_TAKSASI_MAX_PCT", 120, 100, 1000)
 	c.RKHMinPct = num("DOD_GATE_RKH_MIN_PCT", 80, 1, 100)
 	c.VerifUmurDays = num("DOD_GATE_VERIF_UMUR_DAYS", 3, 1, 90)
+	c.AlatMinPct = num("DOD_GATE_ALAT_MIN_PCT", 90, 1, 100)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {

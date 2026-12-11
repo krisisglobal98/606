@@ -30,7 +30,7 @@ import (
 )
 
 func reports(cfg *config.Config) *report.Registry {
-	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{}, report.Terima{SelisihPct: cfg.TerimaSelisihPct}, report.Rekon{SelisihPct: cfg.TerimaSelisihPct}, report.Taksasi{MinPct: cfg.TaksasiMinPct, MaxPct: cfg.TaksasiMaxPct}, report.RKH{MinPct: cfg.RKHMinPct}, report.Rawat{}, report.Pupuk{}, report.Bahan{}, report.Verif{UmurDays: cfg.VerifUmurDays})
+	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{}, report.Terima{SelisihPct: cfg.TerimaSelisihPct}, report.Rekon{SelisihPct: cfg.TerimaSelisihPct}, report.Taksasi{MinPct: cfg.TaksasiMinPct, MaxPct: cfg.TaksasiMaxPct}, report.RKH{MinPct: cfg.RKHMinPct}, report.Rawat{}, report.Pupuk{}, report.Bahan{}, report.Verif{UmurDays: cfg.VerifUmurDays}, report.Alat{MinPct: cfg.AlatMinPct})
 }
 
 func main() {
@@ -204,6 +204,11 @@ func check(cfg *config.Config, buCode string) int {
 		bad("master grading pabrik: %s (laporan penerimaan-buah nonaktif)", u.GradingErr)
 	} else {
 		ok("master grading pabrik: %d parameter", len(u.Grading))
+	}
+	if u.ToolsErr != "" {
+		bad("master alat: %s (laporan kepatuhan-alat nonaktif)", u.ToolsErr)
+	} else {
+		ok("master alat: %d alat", len(u.Tools))
 	}
 
 	err = pools.ReadOnly(ctx, u.Database, func(tx pgx.Tx) error {
