@@ -150,6 +150,9 @@ type Unit struct {
 	NurseryBatches  map[int64]NurseryBatch `json:"-"` // every batch of the master
 	NurseryCriteria map[int64]string       `json:"-"`
 	NurseryErr      string                 `json:"-"`
+	// JobCodes: ms_jobcode id → code (all BUs). JobCodesErr: why it could not be read.
+	JobCodes    map[int64]string `json:"-"`
+	JobCodesErr string           `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	// nikOf reads the NIK of workinfo ids from the master (workers of other BUs); nil in tests.
@@ -310,7 +313,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, JobCodes: map[int64]string{}, loaded: time.Now()}
 	u.nikOf = func(ctx context.Context, ids []int64) (map[int64]string, error) {
 		out := map[int64]string{}
 		err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
@@ -460,6 +463,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
 		u.Employees, u.EmpTypes, u.EmployeesErr = loadEmployees(ctx, tx, id)
 		loadBatch5(ctx, tx, u)
+		loadBatch6(ctx, tx, u)
 		// Movement type names: a convenience (the report shows the code without them).
 		_ = savepointQuery(ctx, tx, `SELECT COALESCE(code, ''), COALESCE(name, '') FROM ms_employee_movement_type`, func(rows pgx.Rows) error {
 			var code, name string
@@ -666,7 +670,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, JobCodes: map[int64]string{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
@@ -724,5 +728,20 @@ func loadBatch5(ctx context.Context, tx pgx.Tx, u *Unit) {
 	}
 	if err != nil {
 		u.NurseryErr = "master bibitan (ms_nurserybatchheader, ms_nurserycriteria) belum bisa dibaca: " + err.Error()
+	}
+}
+
+// loadBatch6 reads the job code master of the inspection reports (in a savepoint, like loadBatch5).
+func loadBatch6(ctx context.Context, tx pgx.Tx, u *Unit) {
+	if err := savepointQuery(ctx, tx, `SELECT id, COALESCE(code, '') FROM ms_jobcode`, func(rows pgx.Rows) error {
+		var id int64
+		var code string
+		if err := rows.Scan(&id, &code); err != nil {
+			return err
+		}
+		u.JobCodes[id] = strings.TrimSpace(code)
+		return nil
+	}); err != nil {
+		u.JobCodesErr = "master kegiatan (ms_jobcode) belum bisa dibaca: " + err.Error()
 	}
 }

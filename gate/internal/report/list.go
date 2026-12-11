@@ -43,6 +43,43 @@ type List struct {
 	masters func(u *route.Unit) string
 	// extra: notes computed from the rows (may be nil).
 	extra func(u *route.Unit, rows []Row) []string
+	// people: row fields "_<x>" holding ms_employee_workinfo ids; Run sets nik_<x> and nama_<x> (workers of other BUs
+	// get their NIK from the master, without a name; 0 → "-", unknown → "#id").
+	people []string
+}
+
+// resolvePeople fills nik_<x> / nama_<x> of the people fields.
+func (l List) resolvePeople(ctx context.Context, u *route.Unit, rows []Row) {
+	if len(l.people) == 0 {
+		return
+	}
+	seen := map[int64]bool{}
+	var missing []int64
+	for _, r := range rows {
+		for _, f := range l.people {
+			id, _ := r[f].(int64)
+			if _, ok := u.Employees[id]; !ok && id != 0 && !seen[id] {
+				seen[id] = true
+				missing = append(missing, id)
+			}
+		}
+	}
+	other := u.OtherNIKs(ctx, missing)
+	for _, r := range rows {
+		for _, f := range l.people {
+			stem := strings.TrimPrefix(f, "_")
+			id, _ := r[f].(int64)
+			nik, name := "-", "-"
+			if e, ok := u.Employees[id]; ok {
+				nik, name = dashed(e.NIK), dashed(e.Name)
+			} else if n := strings.TrimSpace(other[id]); n != "" {
+				nik = n
+			} else if id != 0 {
+				nik = "#" + strconv.FormatInt(id, 10)
+			}
+			r["nik_"+stem], r["nama_"+stem] = nik, name
+		}
+	}
 }
 
 func (l List) ID() string          { return l.id }
@@ -99,6 +136,8 @@ func (l List) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Res
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
+	l.resolvePeople(ctx, u, out)
 	return l.result(u, out), nil
 }
 
