@@ -30,7 +30,7 @@ import (
 )
 
 func reports(cfg *config.Config) *report.Registry {
-	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{}, report.Terima{SelisihPct: cfg.TerimaSelisihPct}, report.Rekon{SelisihPct: cfg.TerimaSelisihPct}, report.Taksasi{MinPct: cfg.TaksasiMinPct, MaxPct: cfg.TaksasiMaxPct}, report.RKH{MinPct: cfg.RKHMinPct}, report.Rawat{}, report.Pupuk{}, report.Bahan{}, report.Verif{UmurDays: cfg.VerifUmurDays}, report.Alat{MinPct: cfg.AlatMinPct})
+	return report.NewRegistry(report.PanenHarian{}, report.Pusingan{Days: cfg.PusinganDays, DaysBU: cfg.PusinganDaysBU}, report.Kelengkapan{}, report.LHP{}, report.Pemanen{}, report.SPB{}, report.Restan{}, report.Terima{SelisihPct: cfg.TerimaSelisihPct}, report.Rekon{SelisihPct: cfg.TerimaSelisihPct}, report.Taksasi{MinPct: cfg.TaksasiMinPct, MaxPct: cfg.TaksasiMaxPct}, report.RKH{MinPct: cfg.RKHMinPct}, report.Rawat{}, report.Pupuk{}, report.Bahan{}, report.Verif{UmurDays: cfg.VerifUmurDays}, report.Alat{MinPct: cfg.AlatMinPct}, report.BJR{Min: cfg.BJRMin, Max: cfg.BJRMax, UbahPct: cfg.BJRUbahPct})
 }
 
 func main() {

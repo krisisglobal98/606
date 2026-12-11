@@ -60,6 +60,9 @@ type Config struct {
 	VerifUmurDays int
 	// Kepatuhan Alat & APD: a date × afdeling below this percent of tools checked is flagged.
 	AlatMinPct int
+	// BJR Bulanan: plausible BJR in kg per janjang, and the month-to-month change (percent) that is flagged.
+	BJRMin, BJRMax float64
+	BJRUbahPct     int
 
 	File string // the env file read, for messages
 }
@@ -231,6 +234,9 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.RKHMinPct = num("DOD_GATE_RKH_MIN_PCT", 80, 1, 100)
 	c.VerifUmurDays = num("DOD_GATE_VERIF_UMUR_DAYS", 3, 1, 90)
 	c.AlatMinPct = num("DOD_GATE_ALAT_MIN_PCT", 90, 1, 100)
+	c.BJRMin = float64(num("DOD_GATE_BJR_MIN", 3, 1, 100))
+	c.BJRMax = float64(num("DOD_GATE_BJR_MAX", 40, 2, 200))
+	c.BJRUbahPct = num("DOD_GATE_BJR_UBAH_PCT", 20, 1, 1000)
 	c.PusinganDaysBU = map[string]int{}
 	if m := str("DOD_GATE_PUSINGAN_DAYS_BU", ""); m != "" {
 		for _, part := range strings.Split(m, ",") {
