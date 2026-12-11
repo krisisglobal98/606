@@ -28,6 +28,8 @@ export const RunSchema = z
     pageSize: z.number().int().min(1).max(10000).optional(),
     /** The rows under one row of the report (reports that announce `detail`), e.g. the attendances of a date × afdeling. */
     detail: z.boolean().optional(),
+    /** Which rows under a group row (e.g. lengkap: the complete workers of a day). */
+    detailKey: z.string().regex(/^[a-z0-9-]{0,40}$/).optional(),
   })
   .strict()
 

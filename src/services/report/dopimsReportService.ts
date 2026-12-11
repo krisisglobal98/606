@@ -55,7 +55,7 @@ export interface DopimsResult {
   notes: string[] | null
   /** The last level's rows can be opened: their rows are read on demand with detail = true and these request fields
    * (dateFrom, dateTo, afdeling) taken from the row; a detail row's label is its `detail` field. */
-  detail?: { label: string; params: Record<string, string> } | null
+  detail?: { label: string; params: Record<string, string>; when?: string } | null
   page: { page: number; pageSize: number; totalRows: number }
   period: { from: string; to: string }
   meta: { database: string; durationMs: number; cached: boolean }
@@ -70,6 +70,8 @@ export interface DopimsRunInput {
   pageSize?: number
   /** The rows under one row (reports with `detail`). */
   detail?: boolean
+  /** Which rows under a group row. */
+  detailKey?: string
 }
 
 export const dopimsReportService = {

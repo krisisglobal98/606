@@ -31,6 +31,8 @@ type Params struct {
 	Only []int64
 	// Detail: the rows under one row of the report (a Detailer), e.g. the attendances of one date × afdeling.
 	Detail bool
+	// DetailKey: which rows under it, when a row stands for a group (e.g. the complete workers of a day).
+	DetailKey string
 }
 
 // ToExclusive is the day after To, for transdate < $to.
@@ -101,6 +103,8 @@ type Result struct {
 type Detail struct {
 	Label  string            `json:"label"`
 	Params map[string]string `json:"params"`
+	// When: only rows with this field set can be opened (empty: every row of the last level).
+	When string `json:"when,omitempty"`
 }
 
 // Detailer: a report whose Run answers Params.Detail.

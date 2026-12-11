@@ -100,7 +100,8 @@ export function DrillTable({
           </thead>
           <tbody>
             {rows.map(({ node, open: groupOpen }) => {
-              const leafDetail = canDetail && !!node.row
+              const when = result.detail?.when
+              const leafDetail = canDetail && !!node.row && (!when || !!node.row[when])
               const isOpen = leafDetail ? open.has(node.key) : groupOpen
               const d = details[node.key]
               return (

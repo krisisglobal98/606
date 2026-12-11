@@ -110,6 +110,9 @@ func (r Alat) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Res
 	if limit <= 0 {
 		limit = 90
 	}
+	if p.Detail {
+		return alatDetailResult(u, raw, p.DetailKey), nil
+	}
 	return alatResult(u, raw, limit), nil
 }
 
@@ -133,11 +136,14 @@ var alatCols = []Column{
 	{ID: "tanda", Label: "Tanda", Type: "text"},
 }
 
-var alatCounts = []string{"hadir", "hadir_beralat", "tanpa_alat", "alat_wajib", "alat_tercek", "apd_wajib", "apd_tercek", "lengkap", "sebagian", "tidak_dicek"}
+var alatCountCols = []string{"hadir", "hadir_beralat", "tanpa_alat", "alat_wajib", "alat_tercek", "apd_wajib", "apd_tercek", "lengkap", "sebagian", "tidak_dicek"}
 
-// alatResult classifies each attendance, keeps the incomplete workers as rows and bundles the rest per date ×
-// afdeling (separate from SQL for tests).
-func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
+// alatCounts: the counts of one attendance or of a set of them.
+type alatCounts map[string]int64
+
+// alatClassify: the counts of one attendance, its status ("" complete or without tools, SEBAGIAN, TIDAK DICEK) and
+// the tools not checked.
+func alatClassify(u *route.Unit, x alatRow) (alatCounts, string, []string) {
 	isAPD := func(id int64) bool { return strings.EqualFold(strings.TrimSpace(u.Tools[id].Category), "APD") }
 	toolName := func(id int64) string {
 		if t, ok := u.Tools[id]; ok && strings.TrimSpace(t.Item) != "" {
@@ -145,16 +151,57 @@ func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 		}
 		return "#" + strconv.FormatInt(id, 10)
 	}
+	checked := map[int64]bool{}
+	apdCek := int64(0)
+	for _, id := range x.cek {
+		if !checked[id] {
+			checked[id] = true
+			if isAPD(id) {
+				apdCek++
+			}
+		}
+	}
+	wajib, apdWajib := int64(len(x.wajib)), int64(0)
+	var missing []string
+	for _, id := range x.wajib {
+		if isAPD(id) {
+			apdWajib++
+		}
+		if !checked[id] {
+			missing = append(missing, toolName(id))
+		}
+	}
+	tercek := min(int64(len(checked)), wajib)
+	apdTercek := min(apdCek, apdWajib)
+	c := alatCounts{"hadir": 1, "alat_wajib": wajib, "alat_tercek": tercek, "apd_wajib": apdWajib, "apd_tercek": apdTercek}
+	status := ""
+	switch {
+	case wajib == 0:
+		c["tanpa_alat"] = 1
+	case tercek >= wajib:
+		c["hadir_beralat"], c["lengkap"] = 1, 1
+	case !x.anyCheck || tercek == 0:
+		c["hadir_beralat"], c["tidak_dicek"] = 1, 1
+		status = "TIDAK DICEK"
+	default:
+		c["hadir_beralat"], c["sebagian"] = 1, 1
+		status = "SEBAGIAN"
+	}
+	return c, status, missing
+}
+
+// alatResult classifies each attendance, keeps the incomplete workers as rows and bundles the rest per date ×
+// afdeling (separate from SQL for tests).
+func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 	type cell struct {
 		budiv int64
 		tgl   string
 	}
-	type counts map[string]int64
-	day := map[cell]counts{}   // per date × afdeling: every count, for flags and the no-programme rule
-	bundle := map[string]Row{} // bundled rows by key
-	var workers []Row          // incomplete workers (before the no-programme rule)
+	day := map[cell]alatCounts{} // per date × afdeling: every count, for flags and the no-programme rule
+	bundle := map[string]Row{}   // bundled rows by key
+	var workers []Row            // incomplete workers (before the no-programme rule)
 	var workerCell []cell
-	add := func(row Row, c counts) {
+	add := func(row Row, c alatCounts) {
 		for k, v := range c {
 			x, _ := row[k].(int64)
 			row[k] = x + v
@@ -171,51 +218,17 @@ func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 		afdKey, afd := afdOf(budiv)
 		row := Row{"afdeling": afd, "afdeling_id": afdKey, "tgl": tgl, "tgl_id": afdKey + "|" + tgl, "pekerja": pekerja, "pekerja_id": pekerjaID,
 			"alat_tidak_tercek": "", "tanda": tanda}
-		for _, k := range alatCounts {
+		for _, k := range alatCountCols {
 			row[k] = int64(0)
 		}
 		return row
 	}
 	for _, x := range raw {
-		checked := map[int64]bool{}
-		apdCek := int64(0)
-		for _, id := range x.cek {
-			if !checked[id] {
-				checked[id] = true
-				if isAPD(id) {
-					apdCek++
-				}
-			}
-		}
-		wajib, apdWajib := int64(len(x.wajib)), int64(0)
-		var missing []string
-		for _, id := range x.wajib {
-			if isAPD(id) {
-				apdWajib++
-			}
-			if !checked[id] {
-				missing = append(missing, toolName(id))
-			}
-		}
-		tercek := min(int64(len(checked)), wajib)
-		apdTercek := min(apdCek, apdWajib)
-		c := counts{"hadir": 1, "alat_wajib": wajib, "alat_tercek": tercek, "apd_wajib": apdWajib, "apd_tercek": apdTercek}
-		status := ""
-		switch {
-		case wajib == 0:
-			c["tanpa_alat"] = 1
-		case tercek >= wajib:
-			c["hadir_beralat"], c["lengkap"] = 1, 1
-		case !x.anyCheck || tercek == 0:
-			c["hadir_beralat"], c["tidak_dicek"] = 1, 1
-			status = "TIDAK DICEK"
-		default:
-			c["hadir_beralat"], c["sebagian"] = 1, 1
-			status = "SEBAGIAN"
-		}
+		c, status, missing := alatClassify(u, x)
+		wajib := c["alat_wajib"]
 		k := cell{x.budiv, x.tgl}
 		if day[k] == nil {
-			day[k] = counts{}
+			day[k] = alatCounts{}
 		}
 		for n, v := range c {
 			day[k][n] += v
@@ -228,12 +241,15 @@ func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 			key := fmt.Sprintf("%d|%s|%s", x.budiv, x.tgl, id)
 			if bundle[key] == nil {
 				bundle[key] = newRow(x.budiv, x.tgl, id, label, "")
+				bundle[key]["detail_key"] = id
 			}
 			add(bundle[key], c)
 			continue
 		}
 		who := "#" + strconv.FormatInt(x.emp, 10)
 		switch {
+		case u.Employees[x.emp].NIK != "" || u.Employees[x.emp].Name != "":
+			who, _, _ = employeeLabel(u, x.emp)
 		case x.nik != "" && x.name != "":
 			who = x.nik + " · " + x.name
 		case x.name != "":
@@ -265,9 +281,10 @@ func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 		key := fmt.Sprintf("%d|%s|tanpa-program", k.budiv, k.tgl)
 		if bundle[key] == nil {
 			bundle[key] = newRow(k.budiv, k.tgl, "tanpa-program", "Tidak dicek (hari tanpa program cek)", "TANPA PROGRAM CEK")
+			bundle[key]["detail_key"] = "tanpa-program"
 		}
-		c := counts{}
-		for _, n := range alatCounts {
+		c := alatCounts{}
+		for _, n := range alatCountCols {
 			c[n] = row[n].(int64)
 		}
 		add(bundle[key], c)
@@ -343,7 +360,7 @@ func alatResult(u *route.Unit, raw []alatRow, minPct int) *Result {
 	if missing := missingTools(u, raw); missing > 0 {
 		notes = append(notes, fmt.Sprintf("%d alat tidak ada di master alat; dihitung bukan APD dan ditampilkan dengan id-nya.", missing))
 	}
-	return &Result{Columns: alatCols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl", "pekerja"}}
+	return &Result{Columns: alatCols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl", "pekerja"}, Detail: alatDetail}
 }
 
 // missingTools counts the tool ids of the data that the tool master does not hold.

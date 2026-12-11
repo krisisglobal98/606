@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,9 +160,13 @@ type runBody struct {
 	Divisions []string `json:"divisions"`
 	// Detail: the rows under one row (only for a report.Detailer).
 	Detail bool `json:"detail"`
+	// DetailKey: which rows under a group row (letters, digits and dashes).
+	DetailKey string `json:"detailKey"`
 }
 
 const maxPageSize = 10000
+
+var detailKeyRe = regexp.MustCompile(`^[a-z0-9-]{0,40}$`)
 
 func (s *Server) runReport(w http.ResponseWriter, r *http.Request) {
 	started := s.now()
@@ -287,6 +292,10 @@ func (s *Server) params(rep report.Report, b runBody) (report.Params, int, int, 
 			return p, 0, 0, fail(400, "DETAIL_UNSUPPORTED", "Laporan ini tidak punya rincian per baris.")
 		}
 		p.Detail = true
+		if !detailKeyRe.MatchString(b.DetailKey) {
+			return p, 0, 0, fail(400, "VALIDATION_ERROR", "Permintaan laporan tidak valid.")
+		}
+		p.DetailKey = b.DetailKey
 	}
 	if a := strings.TrimSpace(b.Afdeling); a != "" {
 		id, err := strconv.ParseInt(a, 10, 64)
@@ -334,7 +343,7 @@ func (s *Server) execute(ctx context.Context, rep report.Report, buID int64, p r
 			return nil, u.Database, false, fail(403, "AFDELING_OUT_OF_SCOPE", "Tidak ada afdeling BU ini dalam cakupan akses data Anda.")
 		}
 	}
-	key := fmt.Sprintf("%s|%d|%s|%s|%d|%v|%v", rep.ID(), buID, p.From.Format(time.DateOnly), p.To.Format(time.DateOnly), p.Division, p.Only, p.Detail)
+	key := fmt.Sprintf("%s|%d|%s|%s|%d|%v|%v", rep.ID(), buID, p.From.Format(time.DateOnly), p.To.Format(time.DateOnly), p.Division, p.Only, p.Detail) + "|" + p.DetailKey
 	if s.cfg.Cache > 0 {
 		s.mu.Lock()
 		c, ok := s.cache[key]
