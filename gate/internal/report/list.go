@@ -25,7 +25,10 @@ type List struct {
 	//   "bu"      the report is BU-wide (finance): refused when filtered (fail-closed);
 	//   "emp"     row field _emp (employee_workinfo_id), else nik: the worker's afdeling in the master;
 	//   "nik"     row field nik: the worker of that NIK in the master;
-	//   "divname" row field divisi: the ms_division name of the afdeling.
+	//   "divname" row field divisi: the ms_division name of the afdeling;
+	//   "div"     row field _div: an ms_division id;
+	//   "budiv"   row field _budiv: an ms_businessunitdivision id (rows without one are left out);
+	//   "sql"     the SQL already filters with p.DivisionIDs(u).
 	scope string
 	// prep adds labels to a row (may be nil).
 	prep         func(u *route.Unit, r Row)
@@ -34,6 +37,10 @@ type List struct {
 	order        []string
 	notes        []string
 	empty        string
+	// post: regroups the labelled rows (may be nil), e.g. when master labels merge rows.
+	post func(u *route.Unit, rows []Row) []Row
+	// masters: why a master the report needs cannot be read ("" = fine); may be nil.
+	masters func(u *route.Unit) string
 	// extra: notes computed from the rows (may be nil).
 	extra func(u *route.Unit, rows []Row) []string
 }
@@ -49,6 +56,11 @@ func (l List) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Res
 	filtered := p.Division != 0 || len(p.Only) > 0
 	if filtered && l.scope == "bu" {
 		return nil, &DisabledError{Msg: "Laporan ini tingkat BU (keuangan) dan tidak bisa dibatasi per afdeling; minta akses seluruh BU atau jalankan tanpa filter afdeling."}
+	}
+	if l.masters != nil {
+		if why := l.masters(u); why != "" {
+			return nil, &DisabledError{Msg: "Laporan ini belum bisa dijalankan: " + why}
+		}
 	}
 	rows, err := tx.Query(ctx, l.sql, l.args(u, p)...)
 	if err != nil {
@@ -117,6 +129,22 @@ func (l List) keeper(u *route.Unit, p Params) func(Row) bool {
 			e, ok := byNIK[strings.TrimSpace(nik)]
 			return ok && divs[e.DivisionID]
 		}
+	case "sql":
+		return func(Row) bool { return true }
+	case "div":
+		return func(r Row) bool {
+			d, _ := r["_div"].(int64)
+			return divs[d]
+		}
+	case "budiv":
+		only := map[int64]bool{}
+		for _, id := range p.DivisionIDs(u) {
+			only[id] = true
+		}
+		return func(r Row) bool {
+			d, _ := r["_budiv"].(int64)
+			return only[d]
+		}
 	case "divname":
 		names := map[string]bool{}
 		for _, n := range divisionNames(u, p) {
@@ -159,8 +187,22 @@ func (l List) result(u *route.Unit, out []Row) *Result {
 			l.prep(u, r)
 		}
 	}
+	if l.post != nil {
+		out = l.post(u, out)
+	}
 	sortRows(out, l.order...)
 	total, groups := Totals(l.cols, out, l.group, l.label)
+	ratios := func(t Row) {
+		for _, c := range l.cols {
+			if c.Num != "" && c.Den != "" {
+				t[c.ID] = ratio(asFloat(t[c.Num])*c.Scale, asFloat(t[c.Den]))
+			}
+		}
+	}
+	ratios(total)
+	for i := range groups {
+		ratios(groups[i].Total)
+	}
 	notes := append([]string{}, l.notes...)
 	if l.extra != nil {
 		notes = append(notes, l.extra(u, out)...)

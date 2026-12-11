@@ -71,6 +71,18 @@ type Employee struct {
 	TypeID     int64  // ms_employee_type.id
 }
 
+// FleetVehicle is one ms_vehicle row: what the traction reports show (no engine or chassis number).
+type FleetVehicle struct {
+	Code, Name string
+	BU         int64
+	KmHmAkhir  *float64
+}
+
+// NurseryBatch is one ms_nurserybatchheader row.
+type NurseryBatch struct {
+	Code, Stage string
+}
+
 // Material is one item of the material master (mst_material_oracle), by item_code.
 type Material struct {
 	Name string
@@ -127,6 +139,17 @@ type Unit struct {
 	MoveTypes map[string]string `json:"-"`
 	// EmpTypes: ms_employee_type id → name (all BUs).
 	EmpTypes map[int64]string `json:"-"`
+	// Fleet: every ms_vehicle of the master (all BUs: lent vehicles), id → code, name and last km/hm. FleetErr: why it
+	// could not be read (no privilege yet).
+	Fleet    map[int64]FleetVehicle `json:"-"`
+	FleetErr string                 `json:"-"`
+	// PlantStatus: ms_status_tanaman id → "code · name". Nursery: ms_nurserybatchheader (every batch) and selection criteria
+	// (ms_selectioncriteriamappingdetail id → ms_nurserycriteria name). Their Err: why they could not be read.
+	PlantStatus     map[int64]string       `json:"-"`
+	PlantStatusErr  string                 `json:"-"`
+	NurseryBatches  map[int64]NurseryBatch `json:"-"` // every batch of the master
+	NurseryCriteria map[int64]string       `json:"-"`
+	NurseryErr      string                 `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
 	BUCodes map[int64]string `json:"-"`
 	// nikOf reads the NIK of workinfo ids from the master (workers of other BUs); nil in tests.
@@ -287,7 +310,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, loaded: time.Now()}
 	u.nikOf = func(ctx context.Context, ids []int64) (map[int64]string, error) {
 		out := map[int64]string{}
 		err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
@@ -436,6 +459,7 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.Tools, u.ToolsErr = loadTools(ctx, tx)
 		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
 		u.Employees, u.EmpTypes, u.EmployeesErr = loadEmployees(ctx, tx, id)
+		loadBatch5(ctx, tx, u)
 		// Movement type names: a convenience (the report shows the code without them).
 		_ = savepointQuery(ctx, tx, `SELECT COALESCE(code, ''), COALESCE(name, '') FROM ms_employee_movement_type`, func(rows pgx.Rows) error {
 			var code, name string
@@ -642,7 +666,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, Fleet: map[int64]FleetVehicle{}, PlantStatus: map[int64]string{}, NurseryBatches: map[int64]NurseryBatch{}, NurseryCriteria: map[int64]string{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
@@ -650,4 +674,55 @@ func NewUnitForTest(id int64, code, database string, divisions []Division, block
 		u.Blocks = map[int64]Block{}
 	}
 	return u
+}
+
+// loadBatch5 reads the masters of the traction, block and nursery reports, each in a savepoint: without the
+// privilege the report that needs it refuses with the reason, every other report works as before.
+func loadBatch5(ctx context.Context, tx pgx.Tx, u *Unit) {
+	if err := savepointQuery(ctx, tx, `SELECT id, COALESCE(code, ''), COALESCE(name, ''), COALESCE(businessunit_id, 0), km_hm_akhir::float8 FROM ms_vehicle`, func(rows pgx.Rows) error {
+		var id int64
+		var v FleetVehicle
+		if err := rows.Scan(&id, &v.Code, &v.Name, &v.BU, &v.KmHmAkhir); err != nil {
+			return err
+		}
+		u.Fleet[id] = v
+		return nil
+	}); err != nil {
+		u.FleetErr = "master kendaraan (ms_vehicle) belum bisa dibaca: " + err.Error()
+	}
+	if err := savepointQuery(ctx, tx, `SELECT id, COALESCE(code, ''), COALESCE(name, '') FROM ms_status_tanaman`, func(rows pgx.Rows) error {
+		var id int64
+		var code, name string
+		if err := rows.Scan(&id, &code, &name); err != nil {
+			return err
+		}
+		u.PlantStatus[id] = strings.TrimSpace(strings.TrimSpace(code) + " · " + strings.TrimSpace(name))
+		return nil
+	}); err != nil {
+		u.PlantStatusErr = "master status tanaman (ms_status_tanaman) belum bisa dibaca: " + err.Error()
+	}
+	// Every batch (not only the BU's: some batches carry another or no businessunit_id).
+	err := savepointQuery(ctx, tx, `SELECT id, COALESCE(code, ''), COALESCE(nursery_stage, '') FROM ms_nurserybatchheader`, func(rows pgx.Rows) error {
+		var id int64
+		var b NurseryBatch
+		if err := rows.Scan(&id, &b.Code, &b.Stage); err != nil {
+			return err
+		}
+		u.NurseryBatches[id] = b
+		return nil
+	})
+	if err == nil {
+		err = savepointQuery(ctx, tx, `SELECT m.id, COALESCE(c.name, '') FROM ms_selectioncriteriamappingdetail m LEFT JOIN ms_nurserycriteria c ON c.id = m.nurserycriteria_id`, func(rows pgx.Rows) error {
+			var id int64
+			var name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return err
+			}
+			u.NurseryCriteria[id] = name
+			return nil
+		})
+	}
+	if err != nil {
+		u.NurseryErr = "master bibitan (ms_nurserybatchheader, ms_nurserycriteria) belum bisa dibaca: " + err.Error()
+	}
 }
