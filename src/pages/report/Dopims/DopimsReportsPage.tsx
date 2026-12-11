@@ -319,6 +319,16 @@ function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }:
   if (run.status === 'error' || !r || !summary) return <Card><ErrorState title={tr('Laporan tidak dapat dibuat')} message={run.error ?? ''} /></Card>
 
   const rows = onlyFlagged ? allRows.filter(isFlagged) : allRows
+  // Rows under a row of the last level (e.g. the attendances of one date × afdeling), read when that row is opened.
+  const detail = r.detail
+  const loadDetail =
+    detail && run.input
+      ? (row: DopimsRow) => {
+          const input: DopimsRunInput = { ...run.input!, page: 1, pageSize: 10000, detail: true }
+          for (const [field, col] of Object.entries(detail.params)) (input as unknown as Record<string, string>)[field] = String(row[col] ?? '')
+          return dopimsReportService.run(r.report.id, input).then((x) => x.rows)
+        }
+      : undefined
   // Summary reports count rows themselves; for the others the number of rows comes first.
   // Totals that do not exist (e.g. amounts in different units) are left out rather than shown as dashes.
   const kpis = summary.cols.filter((c) => r.total[c.id] != null).slice(0, 6)
@@ -380,7 +390,7 @@ function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }:
           </div>
 
           {shown === 'drill' ? (
-            <DrillTable result={r} renderCell={cell} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />
+            <DrillTable key={run.at} result={r} renderCell={cell} loadDetail={loadDetail} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />
           ) : shown === 'ringkasan' ? (
             <div className="dtable-wrap">
               <table className={`dtable ${s.sum}`}>

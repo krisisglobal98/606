@@ -157,6 +157,8 @@ type runBody struct {
 	User     string `json:"user"` // DOD username, for the log only
 	// Divisions: ms_division ids the user may see in this BU (an afdeling-level DOD scope); empty = the whole BU.
 	Divisions []string `json:"divisions"`
+	// Detail: the rows under one row (only for a report.Detailer).
+	Detail bool `json:"detail"`
 }
 
 const maxPageSize = 10000
@@ -215,6 +217,7 @@ func (s *Server) runReport(w http.ResponseWriter, r *http.Request) {
 		"summary":    res.Summary,
 		"drill":      res.Drill,
 		"groupLabel": res.GroupLabel,
+		"detail":     res.Detail,
 		"page":       map[string]int{"page": page, "pageSize": size, "totalRows": total},
 		"period":     map[string]string{"from": p.From.Format(time.DateOnly), "to": p.To.Format(time.DateOnly)},
 		"meta":       map[string]any{"database": dbName, "target": s.target(dbName), "durationMs": ms, "cached": hit},
@@ -279,6 +282,12 @@ func (s *Server) params(rep report.Report, b runBody) (report.Params, int, int, 
 		return p, 0, 0, fail(400, "PERIOD_TOO_LONG", fmt.Sprintf("Periode laporan ini paling panjang %d hari.", s.maxDays(rep)))
 	}
 	p.From, p.To = from, to
+	if b.Detail {
+		if _, ok := rep.(report.Detailer); !ok {
+			return p, 0, 0, fail(400, "DETAIL_UNSUPPORTED", "Laporan ini tidak punya rincian per baris.")
+		}
+		p.Detail = true
+	}
 	if a := strings.TrimSpace(b.Afdeling); a != "" {
 		id, err := strconv.ParseInt(a, 10, 64)
 		if err != nil {
@@ -325,7 +334,7 @@ func (s *Server) execute(ctx context.Context, rep report.Report, buID int64, p r
 			return nil, u.Database, false, fail(403, "AFDELING_OUT_OF_SCOPE", "Tidak ada afdeling BU ini dalam cakupan akses data Anda.")
 		}
 	}
-	key := fmt.Sprintf("%s|%d|%s|%s|%d|%v", rep.ID(), buID, p.From.Format(time.DateOnly), p.To.Format(time.DateOnly), p.Division, p.Only)
+	key := fmt.Sprintf("%s|%d|%s|%s|%d|%v|%v", rep.ID(), buID, p.From.Format(time.DateOnly), p.To.Format(time.DateOnly), p.Division, p.Only, p.Detail)
 	if s.cfg.Cache > 0 {
 		s.mu.Lock()
 		c, ok := s.cache[key]

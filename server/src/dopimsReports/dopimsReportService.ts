@@ -26,6 +26,8 @@ export const RunSchema = z
     afdeling: z.string().regex(/^\d{1,20}$/).optional(),
     page: z.number().int().min(1).max(100_000).optional(),
     pageSize: z.number().int().min(1).max(10000).optional(),
+    /** The rows under one row of the report (reports that announce `detail`), e.g. the attendances of a date × afdeling. */
+    detail: z.boolean().optional(),
   })
   .strict()
 

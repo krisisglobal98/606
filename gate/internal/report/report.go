@@ -29,6 +29,8 @@ type Params struct {
 	Division int64     // ms_businessunitdivision.id; 0 = every afdeling of the BU
 	// Only: when the user's scope is afdeling-level, the ms_businessunitdivision ids they may see (set by the server).
 	Only []int64
+	// Detail: the rows under one row of the report (a Detailer), e.g. the attendances of one date × afdeling.
+	Detail bool
 }
 
 // ToExclusive is the day after To, for transdate < $to.
@@ -88,6 +90,22 @@ type Result struct {
 	GroupLabel string   `json:"groupLabel,omitempty"`
 	Total      Row      `json:"total"`
 	Notes      []string `json:"notes,omitempty"`
+	// Detail: the rows of the last drilldown level can be opened; their rows are read on demand (too many to send
+	// at once) by running the report again with detail = true and the request fields named in Params.
+	Detail *Detail `json:"detail,omitempty"`
+}
+
+// Detail tells the page how to ask for the rows under a row: Label names them (e.g. "Karyawan"); Params maps request
+// fields (dateFrom, dateTo, afdeling) to the row fields that hold their value. A detail row's label is its Label
+// field "detail".
+type Detail struct {
+	Label  string            `json:"label"`
+	Params map[string]string `json:"params"`
+}
+
+// Detailer: a report whose Run answers Params.Detail.
+type Detailer interface {
+	DetailLabel() string
 }
 
 type Report interface {

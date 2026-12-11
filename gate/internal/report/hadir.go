@@ -32,7 +32,8 @@ func (Hadir) MaxDays() int { return 31 }
 
 func (Hadir) Needs() []Need {
 	return []Need{
-		{"HR", "trx_attendance", []string{"businessunitdivision_id", "employee_workinfo_id", "date", "attendance_code_id", "attendance_category_name", "hk", "hk_absensi", "hk_premi", "is_deleted"}},
+		{"HR", "trx_attendance", []string{"id", "businessunitdivision_id", "employee_workinfo_id", "date", "attendance_code_id", "attendance_category_name", "hk", "hk_absensi", "hk_premi",
+			"checkin_time", "checkout_time", "attendance_source", "is_deleted"}},
 	}
 }
 
@@ -63,6 +64,9 @@ type hadirRow struct {
 func (Hadir) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Result, error) {
 	if u.AttCodesErr != "" {
 		return nil, &DisabledError{Msg: "Laporan ini belum bisa dijalankan: " + u.AttCodesErr}
+	}
+	if p.Detail {
+		return hadirDetail(ctx, tx, u, p)
 	}
 	rows, err := tx.Query(ctx, hadirSQL, p.DivisionIDs(u), p.From.Format("2006-01-02"), p.ToExclusive().Format("2006-01-02"))
 	if err != nil {
@@ -204,5 +208,6 @@ func hadirResult(u *route.Unit, raw []hadirRow) *Result {
 	if len(out) == 0 {
 		notes = append(notes, "Tidak ada absensi pada periode ini.")
 	}
-	return &Result{Columns: cols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl"}}
+	return &Result{Columns: cols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl"},
+		Detail: &Detail{Label: "Karyawan", Params: hadirDetailParams}}
 }
