@@ -206,17 +206,18 @@ func (s *Server) runReport(w http.ResponseWriter, r *http.Request) {
 	lo := min((page-1)*size, total)
 	hi := min(lo+size, total)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"report":  reportInfo{rep.ID(), rep.Name(), rep.Module(), rep.Description(), s.maxDays(rep)},
-		"columns": res.Columns,
-		"rows":    res.Rows[lo:hi],
-		"groups":  res.Groups,
-		"total":   res.Total,
-		"notes":   res.Notes,
-		"summary": res.Summary,
-		"drill":   res.Drill,
-		"page":    map[string]int{"page": page, "pageSize": size, "totalRows": total},
-		"period":  map[string]string{"from": p.From.Format(time.DateOnly), "to": p.To.Format(time.DateOnly)},
-		"meta":    map[string]any{"database": dbName, "target": s.target(dbName), "durationMs": ms, "cached": hit},
+		"report":     reportInfo{rep.ID(), rep.Name(), rep.Module(), rep.Description(), s.maxDays(rep)},
+		"columns":    res.Columns,
+		"rows":       res.Rows[lo:hi],
+		"groups":     res.Groups,
+		"total":      res.Total,
+		"notes":      res.Notes,
+		"summary":    res.Summary,
+		"drill":      res.Drill,
+		"groupLabel": res.GroupLabel,
+		"page":       map[string]int{"page": page, "pageSize": size, "totalRows": total},
+		"period":     map[string]string{"from": p.From.Format(time.DateOnly), "to": p.To.Format(time.DateOnly)},
+		"meta":       map[string]any{"database": dbName, "target": s.target(dbName), "durationMs": ms, "cached": hit},
 	})
 }
 

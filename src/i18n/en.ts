@@ -1460,6 +1460,7 @@ export const en: Record<string, string> = {
   "Baris bertanda": "Flagged rows",
   "{0}% dari semua baris": "{0}% of all rows",
   "Ringkasan per afdeling": "Summary per afdeling",
+  "Ringkasan per {0}": "Summary per {0}",
   "Detail ({0} baris)": "Detail ({0} rows)",
   "Hanya baris bertanda ({0})": "Flagged rows only ({0})",
   "{0} {1} · klik + untuk membuka {2}": "{0} {1} · click + to open {2}",

@@ -61,6 +61,7 @@ type Block struct {
 	DivisionID      int64   `json:"-"` // ms_businessunitdivision.id when known
 	PlantedHa       float64 `json:"-"`
 	ProductiveStand int64   `json:"-"`
+	TotalStand      int64   `json:"-"` // ms_block.total_stand: every palm of the block
 	Deleted         bool    `json:"-"` // ms_block.is_deleted
 }
 
@@ -263,14 +264,14 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 			return err
 		}
 		rows, err = tx.Query(ctx, `SELECT id, COALESCE(code, ''), COALESCE(name, ''), COALESCE(businessunitdivision_id, 0),
-				COALESCE(planted_hectarage, 0)::float8, COALESCE(productive_stand, 0), COALESCE(is_deleted, false)
+				COALESCE(planted_hectarage, 0)::float8, COALESCE(productive_stand, 0), COALESCE(total_stand, 0), COALESCE(is_deleted, false)
 			FROM ms_block WHERE businessunit_id = $1`, id)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var b Block
-			if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.DivisionID, &b.PlantedHa, &b.ProductiveStand, &b.Deleted); err != nil {
+			if err := rows.Scan(&b.ID, &b.Code, &b.Name, &b.DivisionID, &b.PlantedHa, &b.ProductiveStand, &b.TotalStand, &b.Deleted); err != nil {
 				return err
 			}
 			// The master holds some blocks twice under one id; the first row wins, an active one over a deleted one.

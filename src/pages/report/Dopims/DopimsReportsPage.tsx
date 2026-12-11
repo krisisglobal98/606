@@ -199,6 +199,7 @@ function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload:
   // Summary reports count rows themselves; for the others the number of rows comes first.
   const kpis = summary.cols.slice(0, 6)
   const hasGroups = summary.groups.length > 0
+  const summaryTitle = r.groupLabel ? tr('Ringkasan per {0}', r.groupLabel.toLowerCase()) : tr('Ringkasan per afdeling')
   const hasDrill = (r.drill?.length ?? 0) > 1
   // The first available view when the chosen one does not apply to this report.
   const shown = view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
@@ -234,7 +235,7 @@ function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload:
               value={shown}
               options={[
                 ...(hasDrill ? [{ value: 'drill' as const, label: tr('Drilldown') }] : []),
-                ...(hasGroups ? [{ value: 'ringkasan' as const, label: tr('Ringkasan per afdeling') }] : []),
+                ...(hasGroups ? [{ value: 'ringkasan' as const, label: summaryTitle }] : []),
                 { value: 'detail' as const, label: tr('Detail ({0} baris)', formatNumber(allRows.length)) },
               ]}
               onChange={setView}
@@ -252,10 +253,10 @@ function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload:
           ) : shown === 'ringkasan' ? (
             <div className="dtable-wrap">
               <table className={`dtable ${s.sum}`}>
-                <caption className="sr-only">{tr('Ringkasan per afdeling')}</caption>
+                <caption className="sr-only">{summaryTitle}</caption>
                 <thead>
                   <tr>
-                    <th>{tr('Afdeling')}</th>
+                    <th>{r.groupLabel ?? tr('Afdeling')}</th>
                     {!r.summary?.length && <th className={s.num}>{tr('Baris')}</th>}
                     {summary.cols.map((c) => <th key={c.id} className={s.num}>{columnHeader(c)}</th>)}
                   </tr>

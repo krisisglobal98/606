@@ -50,6 +50,8 @@ export interface DopimsResult {
   summary?: DopimsColumn[] | null
   /** Drilldown hierarchy (column ids, top first), e.g. afdeling → blok → tgl. */
   drill?: string[] | null
+  /** What the groups are per (e.g. "Bahan"); absent: afdeling. */
+  groupLabel?: string | null
   notes: string[] | null
   page: { page: number; pageSize: number; totalRows: number }
   period: { from: string; to: string }
