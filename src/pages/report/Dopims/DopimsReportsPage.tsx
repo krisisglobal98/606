@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react'
-import { Download, Info, Play } from 'lucide-react'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, Download, FileBarChart, Info, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
+import { EdgeTab } from '@/components/common/EdgeTab'
 import { Metric } from '@/components/common/Metric'
 import { Segmented } from '@/components/common/Segmented'
 import { EmptyState, ErrorState, LoadingState } from '@/components/common/StateView'
+import { SearchInput } from '@/components/forms/SearchInput'
 import { SearchableSelect } from '@/components/forms/SearchableSelect'
 import { SelectField } from '@/components/forms/SelectField'
 import { TextField } from '@/components/forms/TextField'
@@ -21,44 +23,90 @@ import { tr } from '@/i18n'
 const PAGE = 10000
 const isNum = (c: DopimsColumn) => c.type === 'int' || c.type === 'num'
 
+/** A value remembered in this browser (a convenience only: without storage it lasts for this page). */
+function useStored(key: string, initial: string): [string, (v: string) => void] {
+  const [v, setV] = useState(() => {
+    try {
+      return localStorage.getItem(key) ?? initial
+    } catch {
+      return initial
+    }
+  })
+  return [
+    v,
+    (next) => {
+      setV(next)
+      try {
+        localStorage.setItem(key, next)
+      } catch {
+        /* storage unavailable */
+      }
+    },
+  ]
+}
+
+const sameInput = (a: DopimsRunInput | undefined, b: DopimsRunInput) =>
+  !!a && a.bu === b.bu && a.dateFrom === b.dateFrom && a.dateTo === b.dateTo && (a.afdeling ?? '') === (b.afdeling ?? '')
+
+const clock = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
 /**
- * Laporan DOPIMS: one report, one BU, one period at a time, read live from DOPIMS (dod-gate). The BU list holds only
- * the user's scope; an afdeling-level scope shows only its afdeling. Layout: pick a report (cards by module), set BU and
- * period, then read the totals, the summary per afdeling and the detail rows (flags coloured, filterable).
+ * Laporan DOPIMS: one report, one BU, one period at a time, read live from DOPIMS (dod-gate). Same frame as Laporan
+ * Operasional: the report list on the left (grouped by DOPIMS module, collapsible to a tab), the chosen report's head
+ * with its BU and period, then the result. The chosen report, BU and collapsed panels are remembered in this browser.
  */
 export default function DopimsReportsPage() {
   const reports = useResource((signal) => dopimsReportService.list(signal), 'dopims-reports')
   const units = useResource((signal) => dopimsReportService.units(signal), 'dopims-units')
-  const [reportId, setReportId] = useState('')
-  const [bu, setBu] = useState('')
+  const [reportId, setReportId] = useStored('dod.dopims.report', '')
+  const [savedBu, setSavedBu] = useStored('dod.dopims.bu', '')
+  const [sideHidden, setSideHidden] = useStored('dod.dopims.side', '0')
+  const [headHidden, setHeadHidden] = useStored('dod.dopims.head', '0')
   const [afdeling, setAfdeling] = useState('')
   const [period, setPeriod] = useState(defaultPeriod)
   const [run, setRun] = useState<RunState>({ status: 'idle' })
+  const [q, setQ] = useState('')
+  const [closed, setClosed] = useState<Record<string, boolean>>({})
+
+  const unitList = useMemo(() => units.data?.units ?? [], [units.data])
+  // A remembered BU counts only while it is still in the user's scope.
+  const bu = unitList.some((u) => u.id === savedBu) ? savedBu : ''
   const afdelingList = useResource((signal) => (bu ? dopimsReportService.afdeling(bu, signal) : Promise.resolve({ afdeling: [] })), `dopims-afd-${bu}`)
 
   const list = useMemo(() => reports.data?.reports ?? [], [reports.data])
   const report = list.find((r) => r.id === reportId) ?? list[0]
   const modules = useMemo(() => {
+    const needle = q.trim().toLowerCase()
     const m = new Map<string, DopimsReportInfo[]>()
-    for (const r of list) m.set(r.module, [...(m.get(r.module) ?? []), r])
+    for (const r of list) {
+      if (needle && !`${r.name} ${r.description} ${r.module}`.toLowerCase().includes(needle)) continue
+      m.set(r.module, [...(m.get(r.module) ?? []), r])
+    }
     return [...m.entries()]
-  }, [list])
-  const unitOptions = useMemo(() => (units.data?.units ?? []).map((u) => ({ value: u.id, label: `${u.code} · ${u.name}${u.partial ? ` (${tr('sebagian afdeling')})` : ''}` })), [units.data])
+  }, [list, q])
+  const unitOptions = useMemo(() => unitList.map((u) => ({ value: u.id, label: `${u.code} · ${u.name}${u.partial ? ` (${tr('sebagian afdeling')})` : ''}` })), [unitList])
   const problem = report ? requestProblem(bu, period.dateFrom, period.dateTo, report.maxDays) : null
   const preset = matchingPreset(period.dateFrom, period.dateTo)
+  const input: DopimsRunInput = { bu, dateFrom: period.dateFrom, dateTo: period.dateTo, pageSize: PAGE, ...(afdeling ? { afdeling } : {}) }
+  // The result on screen no longer matches the filter: said next to the button, not hidden.
+  const stale = run.status === 'done' && !sameInput(run.input, input)
 
-  const show = async () => {
+  const show = async (e?: FormEvent) => {
+    e?.preventDefault()
     if (!report || problem) return
-    const input: DopimsRunInput = { bu, dateFrom: period.dateFrom, dateTo: period.dateTo, pageSize: PAGE, ...(afdeling ? { afdeling } : {}) }
     setRun({ status: 'loading', input })
     try {
-      setRun({ status: 'done', result: await dopimsReportService.run(report.id, input), input })
-    } catch (e) {
-      setRun({ status: 'error', error: e instanceof ApiError || e instanceof Error ? e.message : tr('Terjadi kesalahan.'), input })
+      setRun({ status: 'done', result: await dopimsReportService.run(report.id, input), input, at: Date.now() })
+    } catch (err) {
+      setRun({ status: 'error', error: err instanceof ApiError || err instanceof Error ? err.message : tr('Terjadi kesalahan.'), input })
     }
   }
+  const choose = (id: string) => {
+    setReportId(id)
+    setRun({ status: 'idle' })
+  }
 
-  const unitOf = (id: string | undefined) => units.data?.units.find((u) => u.id === id)
+  const unitOf = (id: string | undefined) => unitList.find((u) => u.id === id)
   const download = () => {
     const r = run.result
     if (!r) return
@@ -70,80 +118,119 @@ export default function DopimsReportsPage() {
     URL.revokeObjectURL(a.href)
   }
 
-  const header = (
-    <div className={s.head}>
+  const shell = (body: ReactNode) => (
+    <div className={s.page}>
       <h1 className="t-page">{tr('Laporan DOPIMS')}</h1>
-      <p className="t-meta">{tr('Dibaca langsung dari data transaksi DOPIMS, satu BU per laporan.')}</p>
+      {body}
     </div>
   )
-  if (reports.status === 'loading' || units.status === 'loading') return <div className={s.page}>{header}<LoadingState label={tr('Memuat Laporan DOPIMS…')} height={240} /></div>
-  if (reports.status === 'error') return <div className={s.page}>{header}<Card><ErrorState message={reports.error ?? ''} onRetry={reports.reload} /></Card></div>
-  if (units.status === 'error') return <div className={s.page}>{header}<Card><ErrorState title={tr('BU tidak dapat dimuat')} message={units.error ?? ''} onRetry={units.reload} /></Card></div>
-  if (!report) return <div className={s.page}>{header}<Card><EmptyState title={tr('Belum ada laporan DOPIMS')} /></Card></div>
-  if (!unitOptions.length) return <div className={s.page}>{header}<Card><EmptyState title={tr('Tidak ada BU dalam cakupan Anda')} message={tr('Cakupan akses data Anda tidak mencakup BU yang datanya ada di DOPIMS. Hubungi pengelola akses data.')} /></Card></div>
+  if (reports.status === 'loading' || units.status === 'loading') return shell(<LoadingState label={tr('Memuat Laporan DOPIMS…')} height={240} />)
+  if (reports.status === 'error') return shell(<Card><ErrorState message={reports.error ?? ''} onRetry={reports.reload} /></Card>)
+  if (units.status === 'error') return shell(<Card><ErrorState title={tr('BU tidak dapat dimuat')} message={units.error ?? ''} onRetry={units.reload} /></Card>)
+  if (!report) return shell(<Card><EmptyState title={tr('Belum ada laporan DOPIMS')} /></Card>)
+  if (!unitOptions.length) return shell(<Card><EmptyState title={tr('Tidak ada BU dalam cakupan Anda')} message={tr('Cakupan akses data Anda tidak mencakup BU yang datanya ada di DOPIMS. Hubungi pengelola akses data.')} /></Card>)
 
+  const side = sideHidden === '1'
+  const head = headHidden === '1'
   const unit = unitOf(run.input?.bu)
+  const isOpen = (m: string) => !!q.trim() || !closed[m]
+  const filterText = bu ? `${unitOf(bu)?.code ?? ''} · ${formatDate(period.dateFrom)} – ${formatDate(period.dateTo)}` : tr('BU belum dipilih')
+
   return (
-    <div className={s.page}>
-      {header}
-      <Card title={tr('1. Pilih laporan')}>
-        {modules.map(([module, items]) => (
-          <div key={module} className={s.module}>
-            <div className={s.moduleName}>{module}</div>
-            <div className={s.picker} role="radiogroup" aria-label={tr('Laporan {0}', module)}>
-              {items.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={r.id === report.id}
-                  className={`${s.pick}${r.id === report.id ? ` ${s.pickOn}` : ''}`}
-                  onClick={() => { setReportId(r.id); setRun({ status: 'idle' }) }}
-                >
-                  <b>{r.name}</b>
-                  <span>{r.description}</span>
-                </button>
-              ))}
-            </div>
+    <div className={[s.wrap, side && s.wrapNoSide, (side || head) && s.wrapRails].filter(Boolean).join(' ')}>
+      {(side || head) && (
+        <div className={s.rails}>
+          {side && <EdgeTab icon={<PanelLeftOpen size={16} aria-hidden />} label={tr('Daftar Laporan')} controls="dopims-list" onClick={() => setSideHidden('0')} />}
+          {head && <EdgeTab icon={<SlidersHorizontal size={16} aria-hidden />} label={tr('BU dan Periode')} title={filterText} on={stale} controls="dopims-head" onClick={() => setHeadHidden('0')} />}
+        </div>
+      )}
+
+      {!side && (
+        <Card className={s.tree} id="dopims-list" aria-label={tr('Daftar laporan')}>
+          <div className={s.treeHead}>
+            <h1 className={s.treeTitle}>{tr('Laporan DOPIMS')} <small>{list.length}</small></h1>
+            <button type="button" className="icon-btn" onClick={() => setSideHidden('1')} aria-label={tr('Ciutkan {0}', tr('Daftar Laporan'))} title={tr('Ciutkan {0}', tr('Daftar Laporan'))}>
+              <PanelLeftClose size={16} />
+            </button>
           </div>
-        ))}
-      </Card>
+          <SearchInput value={q} onChange={setQ} placeholder={tr('Cari laporan…')} label={tr('Cari laporan')} />
+          <nav className={s.treeBody} aria-label={tr('Laporan')}>
+            {!modules.length && <p className="t-meta">{tr('Tidak ada laporan yang cocok.')}</p>}
+            <ul>
+              {modules.map(([module, items]) => (
+                <li key={module}>
+                  <button type="button" className={s.node} onClick={() => setClosed((c) => ({ ...c, [module]: isOpen(module) }))} aria-expanded={isOpen(module)}>
+                    {isOpen(module) ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                    <span>{module}</span>
+                    <small>{items.length}</small>
+                  </button>
+                  {isOpen(module) && (
+                    <ul className={s.subs}>
+                      {items.map((r) => (
+                        <li key={r.id}>
+                          <button type="button" className={`${s.item}${r.id === report.id ? ` ${s.itemOn}` : ''}`} aria-current={r.id === report.id ? 'page' : undefined} onClick={() => choose(r.id)} title={r.description}>
+                            {r.name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </nav>
+        </Card>
+      )}
 
-      <Card title={tr('2. BU dan periode')}>
-        <div className={s.filters}>
-          <SearchableSelect label={tr('BU')} value={bu} options={unitOptions} onChange={(v) => { setBu(v); setAfdeling('') }} placeholder={tr('Pilih BU')} searchPlaceholder={tr('Cari kode atau nama BU')} />
-          <SelectField
-            label={tr('Afdeling')}
-            value={afdeling}
-            disabled={!bu || afdelingList.status !== 'success'}
-            options={[{ value: '', label: tr('Semua afdeling') }, ...(afdelingList.data?.afdeling ?? []).map((a) => ({ value: a.id, label: a.name ? `${a.code} · ${a.name}` : a.code }))]}
-            onChange={setAfdeling}
-          />
-          <TextField label={tr('Dari tanggal')} type="date" value={period.dateFrom} onChange={(e) => setPeriod((p) => ({ ...p, dateFrom: e.target.value }))} />
-          <TextField label={tr('Sampai tanggal')} type="date" value={period.dateTo} onChange={(e) => setPeriod((p) => ({ ...p, dateTo: e.target.value }))} />
-          <Button variant="primary" icon={<Play size={14} />} onClick={show} disabled={!!problem || run.status === 'loading'} loading={run.status === 'loading'}>
-            {tr('Tampilkan')}
-          </Button>
-        </div>
-        <div className={s.filterFoot}>
-          <Segmented<PeriodPreset | ''>
-            size="sm"
-            label={tr('Periode cepat')}
-            value={preset ?? ''}
-            options={[
-              { value: 'month', label: tr('Bulan ini') },
-              { value: 'lastMonth', label: tr('Bulan lalu') },
-              { value: 'last7', label: tr('7 hari terakhir') },
-            ]}
-            onChange={(v) => v && setPeriod(presetPeriod(v))}
-          />
-          <span className={`${s.hint}${problem && bu ? ` ${s.hintBad}` : ''}`}>
-            {problem && bu ? problem : tr('{0} · paling panjang {1} hari', report.name, report.maxDays)}
-          </span>
-        </div>
-      </Card>
+      <div className={s.main}>
+        {!head && (
+          <Card id="dopims-head" className={s.head}>
+            <div className={s.headTop}>
+              <div className={s.headMain}>
+                <span className={s.eyebrow}>{report.module}</span>
+                <h2 className={s.headTitle}>{report.name}</h2>
+                <p className={s.headDesc}>{report.description}</p>
+              </div>
+              <button type="button" className="icon-btn" onClick={() => setHeadHidden('1')} aria-label={tr('Ciutkan {0}', tr('BU dan Periode'))} title={tr('Ciutkan {0}', tr('BU dan Periode'))}>
+                <PanelLeftClose size={16} />
+              </button>
+            </div>
+            <form className={s.filters} onSubmit={show}>
+              <SearchableSelect label={tr('BU')} value={bu} options={unitOptions} onChange={(v) => { setSavedBu(v); setAfdeling('') }} placeholder={tr('Pilih BU')} searchPlaceholder={tr('Cari kode atau nama BU')} />
+              <SelectField
+                label={tr('Afdeling')}
+                value={afdeling}
+                disabled={!bu || afdelingList.status !== 'success'}
+                options={[{ value: '', label: tr('Semua afdeling') }, ...(afdelingList.data?.afdeling ?? []).map((a) => ({ value: a.id, label: a.name ? `${a.code} · ${a.name}` : a.code }))]}
+                onChange={setAfdeling}
+              />
+              <TextField label={tr('Dari tanggal')} type="date" value={period.dateFrom} onChange={(e) => setPeriod((p) => ({ ...p, dateFrom: e.target.value }))} />
+              <TextField label={tr('Sampai tanggal')} type="date" value={period.dateTo} onChange={(e) => setPeriod((p) => ({ ...p, dateTo: e.target.value }))} />
+              <Button type="submit" variant="primary" icon={<Play size={14} />} disabled={!!problem || run.status === 'loading'} loading={run.status === 'loading'}>
+                {tr('Tampilkan')}
+              </Button>
+            </form>
+            <div className={s.filterFoot}>
+              <Segmented<PeriodPreset | ''>
+                size="sm"
+                label={tr('Periode cepat')}
+                value={preset ?? ''}
+                options={[
+                  { value: 'month', label: tr('Bulan ini') },
+                  { value: 'lastMonth', label: tr('Bulan lalu') },
+                  { value: 'last7', label: tr('7 hari terakhir') },
+                ]}
+                onChange={(v) => v && setPeriod(presetPeriod(v))}
+              />
+              <span className={`${s.hint}${(problem && bu) || stale ? ` ${s.hintBad}` : ''}`}>
+                {problem && bu ? problem : stale ? tr('BU atau periode berubah: tekan Tampilkan untuk membaca ulang') : tr('Periode paling panjang {0} hari', report.maxDays)}
+              </span>
+            </div>
+          </Card>
+        )}
 
-      <ResultCard run={run} onDownload={download} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} />
+        <ResultCard run={run} onDownload={download} named={head} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} />
+      </div>
     </div>
   )
 }
@@ -153,6 +240,8 @@ interface RunState {
   result?: DopimsResult
   error?: string
   input?: DopimsRunInput
+  /** When the result arrived (browser clock). */
+  at?: number
 }
 
 /** A cell of the detail table: flags as coloured badges, noted values with their note as a tooltip. */
@@ -167,7 +256,8 @@ function cell(c: DopimsColumn, row: DopimsRow) {
   return cellText(c, v)
 }
 
-function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload: () => void; unitLabel: string }) {
+/** named: the report head is collapsed, so the result carries the report's name. */
+function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDownload: () => void; unitLabel: string; named: boolean }) {
   const r = run.result
   const [view, setView] = useState<'drill' | 'ringkasan' | 'detail'>('drill')
   const [onlyFlagged, setOnlyFlagged] = useState(false)
@@ -191,13 +281,23 @@ function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload:
   const allRows = useMemo(() => (r?.rows ?? []).map((x, i) => ({ ...x, _i: i })), [r])
   const flagged = useMemo(() => allRows.filter(isFlagged).length, [allRows])
 
-  if (run.status === 'idle') return <Card><EmptyState title={tr('Pilih BU dan periode, lalu Tampilkan')} message={tr('Laporan dibaca langsung dari DOPIMS saat Anda menekan Tampilkan.')} /></Card>
+  if (run.status === 'idle')
+    return (
+      <Card className={s.idle}>
+        <FileBarChart size={22} aria-hidden />
+        <div>
+          <b>{tr('Pilih BU dan periode, lalu Tampilkan')}</b>
+          <p className="t-meta">{tr('Data dibaca langsung dari database DOPIMS setiap kali Tampilkan ditekan. Hasil yang sama disimpan sebentar (sekitar satu menit) agar pembukaan ulang cepat.')}</p>
+        </div>
+      </Card>
+    )
   if (run.status === 'loading') return <Card><LoadingState label={tr('Membaca data DOPIMS…')} height={240} /></Card>
   if (run.status === 'error' || !r || !summary) return <Card><ErrorState title={tr('Laporan tidak dapat dibuat')} message={run.error ?? ''} /></Card>
 
   const rows = onlyFlagged ? allRows.filter(isFlagged) : allRows
   // Summary reports count rows themselves; for the others the number of rows comes first.
-  const kpis = summary.cols.slice(0, 6)
+  // Totals that do not exist (e.g. amounts in different units) are left out rather than shown as dashes.
+  const kpis = summary.cols.filter((c) => r.total[c.id] != null).slice(0, 6)
   const hasGroups = summary.groups.length > 0
   const summaryTitle = r.groupLabel ? tr('Ringkasan per {0}', r.groupLabel.toLowerCase()) : tr('Ringkasan per afdeling')
   const hasDrill = (r.drill?.length ?? 0) > 1
@@ -205,8 +305,8 @@ function ResultCard({ run, onDownload, unitLabel }: { run: RunState; onDownload:
   const shown = view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
   return (
     <Card
-      title={r.report.name}
-      subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache') : tr('dibaca dalam {0} ms', r.meta.durationMs)}`}
+      title={named ? r.report.name : tr('Hasil')}
+      subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', clock(run.at ?? Date.now()), formatNumber(r.meta.durationMs))}`}
       actions={<Button size="sm" icon={<Download size={14} />} onClick={onDownload} disabled={!allRows.length}>{tr('Unduh CSV')}</Button>}
     >
       {allRows.length === 0 ? (

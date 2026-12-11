@@ -1466,4 +1466,12 @@ export const en: Record<string, string> = {
   "{0} {1} · klik + untuk membuka {2}": "{0} {1} · click + to open {2}",
   "Buka satu level": "Open one level",
   "Drilldown": "Drilldown",
+  "BU belum dipilih": "No BU chosen",
+  "BU dan Periode": "BU and Period",
+  "Cari laporan…": "Search reports…",
+  "BU atau periode berubah: tekan Tampilkan untuk membaca ulang": "BU or period changed: press Show to read again",
+  "Periode paling panjang {0} hari": "Period at most {0} days",
+  "Data dibaca langsung dari database DOPIMS setiap kali Tampilkan ditekan. Hasil yang sama disimpan sebentar (sekitar satu menit) agar pembukaan ulang cepat.": "Data is read directly from the DOPIMS database each time Show is pressed. The same result is kept briefly (about one minute) so reopening it is fast.",
+  "dari cache, dibaca kurang dari satu menit sebelumnya": "from cache, read less than a minute earlier",
+  "dibaca langsung pukul {0} ({1} ms)": "read live at {0} ({1} ms)",
 }
