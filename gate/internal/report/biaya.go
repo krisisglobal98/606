@@ -273,6 +273,7 @@ var biayaKgCols = []Column{
 	{ID: "biaya_per_ha", Label: "Biaya per Ha", Type: "num", Unit: "Rp/ha", Decimals: 2, Num: "amount", Den: "luas_tanam_ha", Scale: 1},
 	{ID: "kg_produksi", Label: "Produksi", Type: "num", Unit: "kg", Decimals: 2, Sum: true},
 	{ID: "biaya_per_kg", Label: "Biaya per Kg", Type: "num", Unit: "Rp/kg", Decimals: 2, Num: "_amount_kg", Den: "kg_produksi", Scale: 1},
+	{ID: "biaya_tanpa_produksi", Label: "Biaya Blok tanpa Produksi", Type: "num", Unit: "Rp", Decimals: 2, Sum: true},
 	{ID: "data_origin", Label: "Asal Data", Type: "text"},
 	{ID: "tanda", Label: "Tanda", Type: "text"},
 }
@@ -296,7 +297,7 @@ func biayaKgResult(u *route.Unit, raw []biayaKgRow) *Result {
 		}
 		out = append(out, Row{"afdeling": afd, "afdeling_id": afdKey, "blok": blok, "periode": x.period, "amount": Round(x.amount, 6),
 			"luas_tanam_ha": Round(ha, 6), "biaya_per_ha": ratio(x.amount, ha), "kg_produksi": Round(x.kg, 6), "biaya_per_kg": ratio(x.amount, x.kg),
-			"_amount_kg": amountKg, "data_origin": dashed(x.origin), "tanda": tanda})
+			"_amount_kg": amountKg, "biaya_tanpa_produksi": Round(x.amount-amountKg, 6), "data_origin": dashed(x.origin), "tanda": tanda})
 	}
 	sortRows(out, "afdeling", "blok", "periode")
 	cols := append([]Column{}, biayaKgCols...)
@@ -310,7 +311,7 @@ func biayaKgResult(u *route.Unit, raw []biayaKgRow) *Result {
 	for i := range groups {
 		fix(groups[i].Total)
 	}
-	notes := []string{"Hanya biaya yang punya blok. Luas = luas tanam blok (master). Produksi = janjang × BJR blok bulan itu (bulan sebelumnya bila belum ada). Biaya per kg hanya bila ada produksi; luas pada subtotal dijumlah per baris bulan."}
+	notes := []string{"Hanya biaya yang punya blok. Luas = luas tanam blok (master). Produksi = janjang × BJR blok bulan itu (bulan sebelumnya bila belum ada). Biaya per kg hanya bila ada produksi (biaya blok tanpa produksi, mis. TBM, ditampilkan terpisah dan tidak ikut dibagi); luas pada subtotal dijumlah per baris bulan."}
 	if dummy > 0 {
 		notes = append([]string{dummyNote(dummy)}, notes...)
 	}

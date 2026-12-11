@@ -37,7 +37,7 @@ func TestBiayaKgOnlyWithProduction(t *testing.T) {
 		t.Fatalf("rows: %v", res.Rows)
 	}
 	// Per kg over the rows with production only; per ha over every row with an area.
-	if res.Total["biaya_per_kg"] != 20.0 || res.Total["biaya_per_ha"] != 150.0 {
+	if res.Total["biaya_per_kg"] != 20.0 || res.Total["biaya_per_ha"] != 150.0 || res.Total["biaya_tanpa_produksi"] != 500.0 {
 		t.Fatalf("total: %v", res.Total)
 	}
 }
