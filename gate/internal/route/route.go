@@ -123,6 +123,8 @@ type Unit struct {
 	EmployeesErr string             `json:"-"`
 	// DivCodes: code of every ms_division (also afdeling of other BUs a worker's data may name).
 	DivCodes map[int64]string `json:"-"`
+	// MoveTypes: ms_employee_movement_type code → name (e.g. EPT-0001 Mutasi); empty when it cannot be read.
+	MoveTypes map[string]string `json:"-"`
 	// EmpTypes: ms_employee_type id → name (all BUs).
 	EmpTypes map[int64]string `json:"-"`
 	// BUCodes: code of every business unit of the master, id → code (e.g. the BU of a weighing).
@@ -270,7 +272,7 @@ func (r *Router) UnitByCode(ctx context.Context, code string) (*Unit, error) {
 
 func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	u := &Unit{ID: id, divByID: map[int64]Division{}, Blocks: map[int64]Block{}, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, loaded: time.Now()}
 	var alias *string
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT b.code, b.name, b.company_id, c."companyAlias"
@@ -399,6 +401,15 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		u.Tools, u.ToolsErr = loadTools(ctx, tx)
 		u.AttCodes, u.AttCodesErr = loadAttCodes(ctx, tx)
 		u.Employees, u.EmpTypes, u.EmployeesErr = loadEmployees(ctx, tx, id)
+		// Movement type names: a convenience (the report shows the code without them).
+		_ = savepointQuery(ctx, tx, `SELECT COALESCE(code, ''), COALESCE(name, '') FROM ms_employee_movement_type`, func(rows pgx.Rows) error {
+			var code, name string
+			if err := rows.Scan(&code, &name); err != nil {
+				return err
+			}
+			u.MoveTypes[code] = name
+			return nil
+		})
 		return nil
 	})
 	if err != nil {
@@ -596,7 +607,7 @@ func (u *Unit) ActiveBlocks(budiv int64) int {
 
 func NewUnitForTest(id int64, code, database string, divisions []Division, blocks map[int64]Block) *Unit {
 	u := &Unit{ID: id, Code: code, Name: code, Database: database, Divisions: divisions, divByID: map[int64]Division{}, Blocks: blocks, Holidays: map[string]string{}, Fruit: map[int64]FruitQuality{}, Vehicles: map[int64]string{},
-		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, loaded: time.Now()}
+		Grading: map[int64]GradingParam{}, BUCodes: map[int64]string{}, Materials: map[string]Material{}, Tools: map[int64]Tool{}, AttCodes: map[int64]AttendanceCode{}, Employees: map[int64]Employee{}, EmpTypes: map[int64]string{}, DivCodes: map[int64]string{}, MoveTypes: map[string]string{}, loaded: time.Now()}
 	for _, d := range divisions {
 		u.divByID[d.ID] = d
 	}
