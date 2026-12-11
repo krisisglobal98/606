@@ -13,7 +13,7 @@ import (
 	"dod/gate/internal/route"
 )
 
-// Rekon: Rekonsiliasi Panen → SPB → Timbang → Sortasi, one row per harvest date × afdeling. Every figure follows
+// Rekon: Rekonsiliasi Panen → SPB → Timbang → Sortasi, one row per harvest date × afdeling × block (owner 11 Dec 2026: the smallest level is the block). Every figure follows
 // the harvest tickets of that day down their chain, so one ticket counts in one row only. Definition agreed with
 // DOPIMS (11 Dec 2026):
 //   - panen: tickets (trx_harvest), janjang, kg estimasi (janjang × BJR, latest month ≤ harvest month);
@@ -50,7 +50,7 @@ func (Rekon) Needs() []Need {
 
 // rekonSQL: $1 afdeling ids, $2 first day, $3 day after the last, $4 BU id, $5 JJG grading parameter ids.
 const rekonSQL = `WITH h AS (
-  SELECT h.id, h.transdate::date AS tgl, h.businessunitdivision_id AS budiv, COALESCE(h.tbs_total, 0) AS jjg, bj.kg_bjr
+  SELECT h.id, h.transdate::date AS tgl, h.businessunitdivision_id AS budiv, COALESCE(h.block_id, 0) AS block, COALESCE(h.tbs_total, 0) AS jjg, bj.kg_bjr
   FROM "FieldOperation".trx_harvest h
   LEFT JOIN LATERAL (
     SELECT m.kg_bjr FROM "FieldOperation".trx_bjr_monthly m
@@ -83,14 +83,14 @@ const rekonSQL = `WITH h AS (
   FROM d JOIN sp ON sp.id = d.spbheader_id LEFT JOIN srt ON srt.spb_header_id = sp.id
   GROUP BY 1
 )
-SELECT to_char(h.tgl, 'YYYY-MM-DD'), h.budiv, count(*), sum(h.jjg)::bigint,
+SELECT to_char(h.tgl, 'YYYY-MM-DD'), h.budiv, h.block, count(*), sum(h.jjg)::bigint,
        COALESCE(sum(h.jjg * h.kg_bjr), 0)::float8, COALESCE(sum(h.jjg) FILTER (WHERE h.kg_bjr IS NOT NULL), 0)::bigint,
        count(a.harvest_id), COALESCE(sum(h.jjg) FILTER (WHERE a.harvest_id IS NOT NULL), 0)::bigint, COALESCE(sum(a.jjg_spb), 0)::float8,
        count(*) FILTER (WHERE a.timbang), COALESCE(sum(h.jjg * h.kg_bjr) FILTER (WHERE a.timbang), 0)::float8,
        COALESCE(sum(a.netto_al) FILTER (WHERE a.timbang AND h.kg_bjr IS NOT NULL), 0)::float8, COALESCE(sum(a.netto_al), 0)::float8,
        COALESCE(sum(a.jjg_srt_al), 0)::float8, count(*) FILTER (WHERE a.harvest_id IS NOT NULL AND NOT a.sortasi)
 FROM h LEFT JOIN a ON a.harvest_id = h.id
-GROUP BY 1, 2`
+GROUP BY 1, 2, 3`
 
 // rekonSPBSQL: SPB of the BU in the period without any ticket (dummy SPB), for the note.
 const rekonSPBSQL = `SELECT count(*) FROM "FieldOperation".trx_spb_header s
@@ -99,7 +99,7 @@ WHERE s.is_deleted = false AND s.businessunitdivision_id = ANY($1::bigint[]) AND
 
 type rekonRow struct {
 	tgl                    string
-	budiv                  int64
+	budiv, block           int64
 	tiket, jjg             int64
 	kgEst                  float64
 	jjgBJR                 int64
@@ -130,7 +130,7 @@ func (r Rekon) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 	var raw []rekonRow
 	for rows.Next() {
 		var x rekonRow
-		if err := rows.Scan(&x.tgl, &x.budiv, &x.tiket, &x.jjg, &x.kgEst, &x.jjgBJR, &x.tiketSPB, &x.jjgPanenSPB, &x.jjgSPB,
+		if err := rows.Scan(&x.tgl, &x.budiv, &x.block, &x.tiket, &x.jjg, &x.kgEst, &x.jjgBJR, &x.tiketSPB, &x.jjgPanenSPB, &x.jjgSPB,
 			&x.tiketTimbang, &x.kgEstTimbang, &x.nettoSelisih, &x.nettoAll, &x.jjgSortasi, &x.tiketBelumSortasi); err != nil {
 			return nil, err
 		}
@@ -149,6 +149,7 @@ func (r Rekon) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 var rekonCols = []Column{
 	{ID: "afdeling", Label: "Afdeling", Type: "text"},
 	{ID: "tgl", Label: "Tanggal Panen", Type: "date"},
+	{ID: "blok", Label: "Blok", Type: "text"},
 	{ID: "tiket", Label: "Tiket Panen", Type: "int", Sum: true},
 	{ID: "janjang", Label: "Janjang Panen", Type: "int", Unit: "jjg", Sum: true},
 	{ID: "kg_estimasi", Label: "Kg Estimasi", Type: "num", Unit: "kg", Decimals: 0, Sum: true},
@@ -179,9 +180,16 @@ func rekonResult(u *route.Unit, raw []rekonRow, tanpaTiket int64, limit float64)
 		if !ok || afd == "" {
 			afd = "#" + afdKey
 		}
+		blokKey := strconv.FormatInt(x.block, 10)
+		blok := "#" + blokKey
+		if b, ok := u.Blocks[x.block]; ok && b.Code != "" {
+			blok = b.Code
+		} else if x.block == 0 {
+			blok = "TANPA BLOK"
+		}
 		jjgSPB := int64(math.Round(x.jjgSPB))
 		sel := x.nettoSelisih - x.kgEstTimbang
-		row := Row{"afdeling": afd, "afdeling_id": afdKey, "tgl": x.tgl, "tiket": x.tiket, "janjang": x.jjg, "kg_estimasi": Round(x.kgEst, 6),
+		row := Row{"afdeling": afd, "afdeling_id": afdKey, "tgl": x.tgl, "blok": blok, "blok_id": blokKey, "tiket": x.tiket, "janjang": x.jjg, "kg_estimasi": Round(x.kgEst, 6),
 			"tiket_spb": x.tiketSPB, "tiket_belum_spb": x.tiket - x.tiketSPB, "janjang_panen_spb": x.jjgPanenSPB, "janjang_spb": jjgSPB,
 			"selisih_jjg_panen_spb": jjgSPB - x.jjgPanenSPB, "tiket_timbang": x.tiketTimbang, "kg_estimasi_timbang": Round(x.kgEstTimbang, 6),
 			"netto_alokasi": Round(x.nettoAll, 6), "selisih_kg": nil, "selisih_pct": nil,
@@ -215,7 +223,10 @@ func rekonResult(u *route.Unit, raw []rekonRow, tanpaTiket int64, limit float64)
 		if a["afdeling"] != b["afdeling"] {
 			return a["afdeling"].(string) < b["afdeling"].(string)
 		}
-		return a["tgl"].(string) < b["tgl"].(string)
+		if a["tgl"] != b["tgl"] {
+			return a["tgl"].(string) < b["tgl"].(string)
+		}
+		return a["blok"].(string) < b["blok"].(string)
 	})
 	total, groups := Totals(rekonCols, out, "afdeling_id", "afdeling")
 	pct := func(t Row) {
@@ -230,7 +241,7 @@ func rekonResult(u *route.Unit, raw []rekonRow, tanpaTiket int64, limit float64)
 		pct(groups[i].Total)
 	}
 	notes := []string{
-		"Satu baris = tiket panen pada tanggal itu dan rantai turunannya (SPB, timbang, sortasi), berapa pun tanggal SPB-nya.",
+		"Satu baris = tiket panen satu blok pada tanggal itu dan rantai turunannya (SPB, timbang, sortasi), berapa pun tanggal SPB-nya.",
 		"Netto dan janjang sortasi SPB dialokasikan ke tiket secara proporsional janjang SPB. Selisih kg hanya untuk tiket yang SPB-nya sudah ditimbang dan punya BJR.",
 		fmt.Sprintf("SPB tanpa tiket: %s (tidak ikut rekonsiliasi).", thousands(tanpaTiket)),
 	}
@@ -243,5 +254,5 @@ func rekonResult(u *route.Unit, raw []rekonRow, tanpaTiket int64, limit float64)
 	if len(fl) > 0 {
 		notes = append(notes, "Baris bertanda: "+strings.Join(fl, ", ")+".")
 	}
-	return &Result{Columns: rekonCols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl"}}
+	return &Result{Columns: rekonCols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: []string{"afdeling", "tgl", "blok"}}
 }

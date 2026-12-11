@@ -11,10 +11,10 @@ func TestBahanMergeFlagsAndGroups(t *testing.T) {
 	u.Materials["GLY"] = route.Material{Name: "GLIFOSAT", UOM: "LTR"}
 	fv := func(v float64) *float64 { return &v }
 	acc := map[bahanKey]*bahanAcc{
-		{11, 7, "GLY"}: {real: fv(414.73), ren: fv(121.5), nProgress: 59, nBlk: 55, ha: 414.73},
-		{11, 8, "GLY"}: {ren: fv(100)},
-		{12, 7, "GLY"}: {real: fv(10), nProgress: 2, nBlk: 2, ha: 5, belum: 1},
-		{0, 9, "UREA"}: {ren: fv(50)},
+		{budiv: 11, act: 7, item: "GLY"}: {real: fv(414.73), ren: fv(121.5), nProgress: 59, nBlk: 55, ha: 414.73},
+		{budiv: 11, act: 8, item: "GLY"}: {ren: fv(100)},
+		{budiv: 12, act: 7, item: "GLY"}: {real: fv(10), nProgress: 2, nBlk: 2, ha: 5, belum: 1},
+		{act: 9, item: "UREA"}: {ren: fv(50)},
 	}
 	names := map[int64]rkhName{7: {"1010002", "SEMPROT PIRINGAN"}}
 	res := bahanResult(u, acc, names)

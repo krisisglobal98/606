@@ -12,7 +12,9 @@ import (
 	"dod/gate/internal/route"
 )
 
-// Bahan: Pemakaian Bahan per Kegiatan, one row per afdeling × activity × item, every activity and item. Definition
+// Bahan: Pemakaian Bahan per Kegiatan, one row per afdeling × block × activity × item, every activity and item (owner
+// 11 Dec 2026: the smallest level is the block; realisasi by the block of the progress, rencana by the block of the
+// RKH detail, "TANPA BLOK" when there is none). Definition
 // from DOPIMS (11 Dec 2026):
 //   - realisasi from the progress (trx_progress_header is_deleted = false, afdeling of the BU, transdate in the
 //     period; activitycode_id is text, cast when numeric) and trx_progress_material (is_deleted = false), so material
@@ -65,10 +67,10 @@ const bahanRealSQL = `WITH ph AS (
   SELECT DISTINCT b.progressheader_id AS id FROM "FieldOperation".trx_blockactivity b
   WHERE b.is_deleted = false AND b.progressheader_id IN (SELECT id FROM pm)
 )
-SELECT pm.budiv, pm.act, pm.item, sum(pm.amt)::float8, count(DISTINCT pm.id), count(DISTINCT pm.block_id),
+SELECT pm.budiv, pm.act, pm.item, COALESCE(pm.block_id, 0), sum(pm.amt)::float8, count(DISTINCT pm.id), count(DISTINCT pm.block_id),
        COALESCE(sum(hd.ha), 0)::float8, count(DISTINCT pm.id) FILTER (WHERE ver.id IS NULL)
 FROM pm LEFT JOIN hd ON hd.id = pm.id LEFT JOIN ver ON ver.id = pm.id
-GROUP BY 1, 2, 3`
+GROUP BY 1, 2, 3, 4`
 
 // bahanPlanSQL: $2 first day, $3 day after the last, $4 BU id (per block; the afdeling comes from the master).
 const bahanPlanSQL = `SELECT d.block_id, d.activitycode_id, m.item_code, sum(COALESCE(m.qty, 0))::float8
@@ -79,8 +81,8 @@ WHERE h.is_deleted = false AND h.businessunit_id = $1::bigint AND h.date >= $2::
 GROUP BY 1, 2, 3`
 
 type bahanKey struct {
-	budiv, act int64
-	item       string
+	budiv, act, block int64
+	item              string
 }
 
 type bahanAcc struct {
@@ -106,15 +108,15 @@ func (r Bahan) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 		return nil, err
 	}
 	for rows.Next() {
-		var budiv int64
+		var budiv, block int64
 		var act *int64
 		var item string
 		var qty, ha float64
 		var n, blk, belum int64
-		if err := rows.Scan(&budiv, &act, &item, &qty, &n, &blk, &ha, &belum); err != nil {
+		if err := rows.Scan(&budiv, &act, &item, &block, &qty, &n, &blk, &ha, &belum); err != nil {
 			return nil, err
 		}
-		k := bahanKey{budiv: budiv, item: item}
+		k := bahanKey{budiv: budiv, block: block, item: item}
 		if act != nil {
 			k.act = *act
 		}
@@ -148,6 +150,9 @@ func (r Bahan) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 			continue // another afdeling (the plan is read per BU), or no afdeling under an afdeling filter
 		}
 		k := bahanKey{budiv: budiv, item: item}
+		if block != nil {
+			k.block = *block
+		}
 		if act != nil {
 			k.act = *act
 		}
@@ -198,6 +203,7 @@ var bahanCols = []Column{
 	{ID: "bahan", Label: "Bahan", Type: "text"},
 	{ID: "kegiatan", Label: "Kegiatan", Type: "text"},
 	{ID: "afdeling", Label: "Afdeling", Type: "text"},
+	{ID: "blok", Label: "Blok", Type: "text"},
 	{ID: "n_progress", Label: "Progress", Type: "int", Sum: true},
 	{ID: "n_blok", Label: "Blok", Type: "int", Sum: true},
 	{ID: "ha", Label: "Luas", Type: "num", Unit: "ha", Decimals: 2, Sum: true},
@@ -233,6 +239,13 @@ func bahanResult(u *route.Unit, acc map[bahanKey]*bahanAcc, names map[int64]rkhN
 				keg = strings.TrimSpace(nm.code + " " + nm.name)
 			}
 		}
+		blokKey, blok := strconv.FormatInt(k.block, 10), "TANPA BLOK"
+		if k.block != 0 {
+			blok = "#" + blokKey
+			if b, ok := u.Blocks[k.block]; ok && b.Code != "" {
+				blok = b.Code
+			}
+		}
 		label := k.item
 		if m, ok := u.Materials[k.item]; ok && m.Name != "" {
 			label = m.Name
@@ -247,7 +260,7 @@ func bahanResult(u *route.Unit, acc map[bahanKey]*bahanAcc, names map[int64]rkhN
 		if a.ren != nil {
 			ren = *a.ren
 		}
-		row := Row{"bahan": label, "bahan_id": k.item, "kegiatan": keg, "kegiatan_id": actKey, "afdeling": afd, "afdeling_id": afdKey,
+		row := Row{"bahan": label, "bahan_id": k.item, "kegiatan": keg, "kegiatan_id": actKey, "afdeling": afd, "afdeling_id": afdKey, "blok": blok, "blok_id": blokKey,
 			"n_progress": a.nProgress, "n_blok": a.nBlk, "ha": Round(a.ha, 6), "qty_rencana": Round(ren, 6), "qty_realisasi": Round(real, 6),
 			"realisasi_pct": pct(real, ren), "qty_per_ha": ratio(real, a.ha), "belum_verifikasi": a.belum}
 		var tanda []string
@@ -268,7 +281,7 @@ func bahanResult(u *route.Unit, acc map[bahanKey]*bahanAcc, names map[int64]rkhN
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		for _, k := range []string{"bahan", "kegiatan", "afdeling"} {
+		for _, k := range []string{"bahan", "kegiatan", "afdeling", "blok"} {
 			if a[k] != b[k] {
 				return a[k].(string) < b[k].(string)
 			}
@@ -299,5 +312,5 @@ func bahanResult(u *route.Unit, acc map[bahanKey]*bahanAcc, names map[int64]rkhN
 		notes = append(notes, "Nama bahan belum bisa dibaca (ditampilkan kodenya): "+u.MaterialsErr)
 	}
 	return &Result{Columns: bahanCols, Rows: out, Groups: groups, Total: Row{}, Notes: notes,
-		Drill: []string{"bahan", "kegiatan", "afdeling"}, GroupLabel: "Bahan"}
+		Drill: []string{"bahan", "kegiatan", "afdeling", "blok"}, GroupLabel: "Bahan"}
 }
