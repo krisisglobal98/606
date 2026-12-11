@@ -46,6 +46,8 @@ type List struct {
 	// people: row fields "_<x>" holding ms_employee_workinfo ids; Run sets nik_<x> and nama_<x> (workers of other BUs
 	// get their NIK from the master, without a name; 0 → "-", unknown → "#id").
 	people []string
+	// export: the download columns (ids, in order), e.g. the Coretax layout of eBupot; nil = every column.
+	export []string
 	// db "master": sql runs on the organization master (after checking masterNeeds there); "" = the PT database.
 	db          string
 	masterNeeds []Need
@@ -338,7 +340,7 @@ func (l List) result(u *route.Unit, out []Row) *Result {
 	if len(out) == 0 {
 		notes = append(notes, l.empty)
 	}
-	return &Result{Columns: l.cols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: l.drill}
+	return &Result{Columns: l.cols, Rows: out, Groups: groups, Total: total, Notes: notes, Drill: l.drill, Export: l.export}
 }
 
 // person: "NIK · name" (either alone when the other is empty).

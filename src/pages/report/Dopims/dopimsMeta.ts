@@ -39,9 +39,13 @@ export function cellText(c: DopimsColumn, v: DopimsRow[string] | undefined): str
   return String(v)
 }
 
-/** CSV of the rows (plain numbers with a dot, text quoted and never a spreadsheet formula). */
-export function toCsv(columns: DopimsColumn[], rows: DopimsRow[]): string {
-  const head = columns.map((c) => csvCell(columnHeader(c))).join(',')
+/** CSV of the rows (plain numbers with a dot, text quoted and never a spreadsheet formula). With exportIds (a fixed
+ * layout such as the Coretax import of eBupot), only those columns, in that order, headed by their id. */
+export function toCsv(allColumns: DopimsColumn[], rows: DopimsRow[], exportIds?: string[] | null): string {
+  const columns = exportIds?.length
+    ? exportIds.map((id) => allColumns.find((c) => c.id === id) ?? { id, label: id, type: 'text' as const })
+    : allColumns
+  const head = columns.map((c) => csvCell(exportIds?.length ? c.id : columnHeader(c))).join(',')
   const body = rows.map((r) =>
     columns
       .map((c) => {

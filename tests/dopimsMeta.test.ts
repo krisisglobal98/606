@@ -1,7 +1,7 @@
 /** Laporan DOPIMS: drilldown totals, tree, flags and quick periods. */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { aggregate, buildDrill, flagTone, isFlagged, matchingPreset, presetPeriod, visibleNodes } from '../src/pages/report/Dopims/dopimsMeta.ts'
+import { aggregate, buildDrill, flagTone, isFlagged, matchingPreset, presetPeriod, toCsv, visibleNodes } from '../src/pages/report/Dopims/dopimsMeta.ts'
 import type { DopimsColumn, DopimsRow } from '../src/services/report/dopimsReportService.ts'
 
 const cols: DopimsColumn[] = [
@@ -68,5 +68,20 @@ describe('Laporan DOPIMS drilldown', () => {
     assert.deepEqual(presetPeriod('last7', now), { dateFrom: '2026-12-04', dateTo: '2026-12-10' })
     assert.equal(matchingPreset('2026-12-01', '2026-12-10', now), 'month')
     assert.equal(matchingPreset('2026-12-02', '2026-12-10', now), null)
+  })
+})
+
+describe('toCsv', () => {
+  const c: DopimsColumn[] = [
+    { id: 'masa', label: 'Masa', type: 'text' },
+    { id: 'id_penerima', label: 'ID Penerima', type: 'text' },
+    { id: 'bruto', label: 'Bruto', type: 'num', unit: 'Rp' },
+  ]
+  const rows: DopimsRow[] = [{ masa: '2026-01', id_penerima: '0123456789012345', bruto: 1500.5 }]
+  test('every column with labels by default', () => {
+    assert.equal(toCsv(c, rows), '"Masa","ID Penerima","Bruto (Rp)"\r\n"2026-01","0123456789012345",1500.5\r\n')
+  })
+  test('the export layout: given ids, in order, headed by id', () => {
+    assert.equal(toCsv(c, rows, ['bruto', 'id_penerima']), '"bruto","id_penerima"\r\n1500.5,"0123456789012345"\r\n')
   })
 })

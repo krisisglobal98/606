@@ -89,9 +89,11 @@ type Result struct {
 	// Drill: the hierarchy of the drilldown table (column ids, top first), e.g. afdeling → blok → tgl.
 	Drill []string `json:"drill,omitempty"`
 	// GroupLabel: what Groups are per (e.g. "Bahan"); empty means afdeling.
-	GroupLabel string   `json:"groupLabel,omitempty"`
-	Total      Row      `json:"total"`
-	Notes      []string `json:"notes,omitempty"`
+	GroupLabel string `json:"groupLabel,omitempty"`
+	// Export: the columns of the download, in this order and named by their id (e.g. a Coretax import), when set.
+	Export []string `json:"export,omitempty"`
+	Total  Row      `json:"total"`
+	Notes  []string `json:"notes,omitempty"`
 	// Detail: the rows of the last drilldown level can be opened; their rows are read on demand (too many to send
 	// at once) by running the report again with detail = true and the request fields named in Params.
 	Detail *Detail `json:"detail,omitempty"`

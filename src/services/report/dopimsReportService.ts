@@ -50,6 +50,8 @@ export interface DopimsResult {
   summary?: DopimsColumn[] | null
   /** Drilldown hierarchy (column ids, top first), e.g. afdeling → blok → tgl. */
   drill?: string[] | null
+  /** Columns of the download (ids, in order, header = id), e.g. the Coretax layout of eBupot; absent: every column. */
+  export?: string[] | null
   /** What the groups are per (e.g. "Bahan"); absent: afdeling. */
   groupLabel?: string | null
   notes: string[] | null

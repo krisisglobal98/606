@@ -121,7 +121,7 @@ export default function DopimsReportsPage() {
   const download = () => {
     const r = run.result
     if (!r) return
-    const blob = new Blob(['﻿' + toCsv(r.columns, r.rows)], { type: 'text/csv;charset=utf-8' })
+    const blob = new Blob(['﻿' + toCsv(r.columns, r.rows, r.export)], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = `${r.report.id}_${unitOf(run.input?.bu)?.code ?? run.input?.bu}_${r.period.from}_${r.period.to}.csv`
