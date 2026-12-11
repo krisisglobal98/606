@@ -306,7 +306,7 @@ function ResultCard({ run, onDownload, unitLabel, named }: { run: RunState; onDo
   return (
     <Card
       title={named ? r.report.name : tr('Hasil')}
-      subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', clock(run.at ?? Date.now()), formatNumber(r.meta.durationMs))}`}
+      subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', run.at ? clock(run.at) : '–', formatNumber(r.meta.durationMs))}`}
       actions={<Button size="sm" icon={<Download size={14} />} onClick={onDownload} disabled={!allRows.length}>{tr('Unduh CSV')}</Button>}
     >
       {allRows.length === 0 ? (
