@@ -17,6 +17,8 @@ import { dopimsReportService, type DopimsColumn, type DopimsReportInfo, type Dop
 import { formatDate, formatNumber } from '@/utils/format'
 import { cellText, columnHeader, defaultPeriod, flagTone, isFlagged, matchingPreset, presetPeriod, requestProblem, toCsv, type PeriodPreset } from './dopimsMeta'
 import { DrillTable } from './DrillTable'
+import { DateMatrix } from './DateMatrix'
+import { matrixOptions, periodDates } from './dateMatrixModel'
 import { buildDaftarUpah, daftarUpahHtml, daftarUpahSheet, duPrintZoom, periodLabel, DU_PRINT_WIDTH, DU_TITLE, type DuHead } from './daftarUpahLayout'
 import { alokasiTkHtml, alokasiTkSheet, atPeriod, buildAlokasiTk, AT_PRINT_WIDTH, AT_TITLE } from './alokasiTkLayout'
 import { sheetXml, workbook } from '@/utils/xlsx'
@@ -287,7 +289,7 @@ function cell(c: DopimsColumn, row: DopimsRow) {
 /** named: the report head is collapsed, so the result carries the report's name. */
 function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, onToggleFocus }: { run: RunState; onDownload: () => void; unitLabel: string; afdelingLabel: string; named: boolean; focus: boolean; onToggleFocus: () => void }) {
   const r = run.result
-  const [view, setView] = useState<'drill' | 'ringkasan' | 'detail' | 'cetak'>('drill')
+  const [view, setView] = useState<'drill' | 'ringkasan' | 'detail' | 'cetak' | 'matriks'>('drill')
   const frame = useRef<HTMLIFrameElement>(null)
   // Reports that also come in the layout of the printed report users know: the document, its print width and its
   // .xlsx (Daftar Upah: grouped heads, totals per afdeling and status; Alokasi TK: items × dates 1–31).
@@ -344,6 +346,14 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
     return { cols, groups }
   }, [r])
   const allRows = useMemo(() => (r?.rows ?? []).map((x, i) => ({ ...x, _i: i })), [r])
+  // Matriks tanggal: reports with a date column, a period of at most 31 days and every row read (a cut list would
+  // give wrong totals).
+  const matrix = useMemo(() => {
+    if (!r || !r.rows.length || r.page.totalRows > r.rows.length) return null
+    const options = matrixOptions(r.columns)
+    const dates = periodDates(r.period.from, r.period.to)
+    return options && dates ? { options, dates } : null
+  }, [r])
   const flagged = useMemo(() => allRows.filter(isFlagged).length, [allRows])
 
   if (run.status === 'idle')
@@ -377,7 +387,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
   const summaryTitle = r.groupLabel ? tr('Ringkasan per {0}', r.groupLabel.toLowerCase()) : tr('Ringkasan per afdeling')
   const hasDrill = (r.drill?.length ?? 0) > 1
   // The first available view when the chosen one does not apply to this report.
-  const shown = view === 'cetak' && !printable ? 'detail' : view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
+  const shown = (view === 'cetak' && !printable) || (view === 'matriks' && !matrix) ? 'detail' : view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
   return (
     <Card
       title={named ? r.report.name : tr('Hasil')}
@@ -421,6 +431,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
                 ...(hasDrill ? [{ value: 'drill' as const, label: tr('Drilldown') }] : []),
                 ...(hasGroups ? [{ value: 'ringkasan' as const, label: summaryTitle }] : []),
                 { value: 'detail' as const, label: tr('Detail ({0} baris)', formatNumber(allRows.length)) },
+                ...(matrix ? [{ value: 'matriks' as const, label: tr('Matriks Tanggal') }] : []),
                 ...(printable ? [{ value: 'cetak' as const, label: tr('Format Cetak') }] : []),
               ]}
               onChange={setView}
@@ -433,7 +444,9 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
             )}
           </div>
 
-          {shown === 'cetak' && printable ? (
+          {shown === 'matriks' && matrix ? (
+            <DateMatrix key={run.at} result={r} options={matrix.options} dates={matrix.dates} unitCode={unitLabel.split(' ')[0] ?? ''} maxHeight={focus ? 'calc(100vh - 300px)' : '62vh'} />
+          ) : shown === 'cetak' && printable ? (
             <iframe ref={frame} className={s.printFrame} srcDoc={printable.html} title={printable.title} style={{ height: focus ? 'calc(100vh - 260px)' : '64vh' }} />
           ) : shown === 'drill' ? (
             <DrillTable key={run.at} result={r} renderCell={cell} loadDetail={loadDetail} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />

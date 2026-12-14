@@ -108,3 +108,26 @@
   border-radius: 6px;
   background: #fff;
 }
+
+/* Matriks tanggal: line field fixed on the left while the dates scroll. */
+.matrixBar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.matrix td,
+.matrix th {
+  white-space: nowrap;
+}
+.matrix th:first-child,
+.matrix td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface, #fff);
+}
+.code {
+  text-align: center;
+}
