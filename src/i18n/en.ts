@@ -1449,7 +1449,6 @@ export const en: Record<string, string> = {
   "Matriks tanggal": "Date matrix",
   "Isi sel": "Cell value",
   "data uji": "test data",
-  "Sumber {0}: data uji milik tim dev DOPIMS, hanya BU SAM, bisa berubah atau di-reset sewaktu-waktu. Bukan angka resmi.": "Source {0}: test data of the DOPIMS dev team, SAM BUs only, may change or be reset at any time. Not official figures.",
   "Ditampilkan {0} dari {1} baris. Persingkat periode atau pilih satu afdeling.": "Showing {0} of {1} rows. Shorten the period or choose one afdeling.",
   "Tidak ada data pada periode ini": "No data in this period",
   "Ringkasan": "Summary",

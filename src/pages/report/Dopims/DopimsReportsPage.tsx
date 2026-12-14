@@ -70,7 +70,6 @@ export default function DopimsReportsPage() {
   const [savedSource, setSavedSource] = useStored('dod.dopims.source', 'dod')
   const sourceList = useMemo(() => sources.data?.sources ?? [], [sources.data])
   const source = sourceList.some((x) => x.id === savedSource) ? savedSource : 'dod'
-  const sourceInfo = sourceList.find((x) => x.id === source)
   const reports = useResource((signal) => dopimsReportService.list(source, signal), `dopims-reports-${source}`)
   const units = useResource((signal) => dopimsReportService.units(source, signal), `dopims-units-${source}`)
   const [reportId, setReportId] = useStored('dod.dopims.report', '')
@@ -258,12 +257,6 @@ export default function DopimsReportsPage() {
                 {tr('Tampilkan')}
               </Button>
             </form>
-            {sourceNote(sourceInfo) && (
-              <div className="callout callout--warning" role="note">
-                <Info size={16} aria-hidden />
-                <p>{tr('Sumber {0}: data uji milik tim dev DOPIMS, hanya BU SAM, bisa berubah atau di-reset sewaktu-waktu. Bukan angka resmi.', sourceInfo!.label)}</p>
-              </div>
-            )}
             <div className={s.filterFoot}>
               <Segmented<PeriodPreset | ''>
                 size="sm"
@@ -444,15 +437,9 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
             {flagged > 0 && <Metric label={tr('Baris bertanda')} value={formatNumber(flagged)} sub={tr('{0}% dari semua baris', formatNumber((flagged / allRows.length) * 100, 1))} />}
           </section>
 
-          {(r.notes?.length || r.page.totalRows > allRows.length) && (
-            <div className={`callout callout--info ${s.notes}`} role="note">
-              <Info size={16} aria-hidden />
-              <div>
-                {r.notes?.map((n) => <p key={n}>{n}</p>)}
-                {r.page.totalRows > allRows.length && <p>{tr('Ditampilkan {0} dari {1} baris. Persingkat periode atau pilih satu afdeling.', formatNumber(allRows.length), formatNumber(r.page.totalRows))}</p>}
-              </div>
-            </div>
-          )}
+          {/* The gate's technical notes (sources, definitions) are not shown to users (owner, 14 Dec 2026). Only a cut
+              result is said, in one line, because its totals are then not the whole period. */}
+          {r.page.totalRows > allRows.length && <p className={`${s.hint} ${s.hintBad}`}>{tr('Ditampilkan {0} dari {1} baris. Persingkat periode atau pilih satu afdeling.', formatNumber(allRows.length), formatNumber(r.page.totalRows))}</p>}
 
           <div className={s.bar}>
             <Segmented

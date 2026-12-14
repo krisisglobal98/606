@@ -53,12 +53,6 @@
   font-weight: 600;
 }
 
-.notes {
-  margin: 0 0 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
 .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
