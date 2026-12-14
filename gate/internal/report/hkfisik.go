@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -101,25 +102,38 @@ func (h hkFisik) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*
 		return acc[k]
 	}
 
-	// Fisik: progress results of the BU's afdeling.
-	rows, err := tx.Query(ctx, `SELECT h.block_id, h.activitycode_id, h.transdate >= $2::date, COALESCE(sum(d.hectare), 0)::float8, COALESCE(sum(d.qty), 0)::float8
+	// Fisik: progress results of the BU's afdeling. activitycode_id of the header is the ms_jobcode id as text
+	// (DOPIMS): compared as text, never cast.
+	var jobText []string
+	if jobs != nil {
+		jobText = []string{}
+		for _, j := range jobs {
+			jobText = append(jobText, strconv.FormatInt(j, 10))
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT h.block_id, btrim(h.activitycode_id), h.transdate >= $2::date, COALESCE(sum(d.hectare), 0)::float8, COALESCE(sum(d.qty), 0)::float8
 FROM "FieldOperation".trx_progress_header h
-JOIN "FieldOperation".trx_progress_detail d ON d.progressheader_id::text = h.id::text AND d.is_deleted = false
+JOIN "FieldOperation".trx_progress_detail d ON d.progressheader_id = h.id AND d.is_deleted = false
 WHERE h.is_deleted = false AND h.businessunitdivision_id = ANY($1::bigint[]) AND h.transdate >= $4::date AND h.transdate < $3::date
-  AND ($5::bigint[] IS NULL OR h.activitycode_id = ANY($5::bigint[]))
-GROUP BY 1, 2, 3`, p.DivisionIDs(u), from, to, yearStart, jobs)
+  AND ($5::text[] IS NULL OR h.activitycode_id = ANY($5::text[]))
+GROUP BY 1, 2, 3`, p.DivisionIDs(u), from, to, yearStart, jobText)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var block, job *int64
+		var block *int64
+		var job *string
 		var inPeriod bool
 		var ha, qty float64
 		if err := rows.Scan(&block, &job, &inPeriod, &ha, &qty); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		k := hfKey{deref(block), deref(job)}
+		var jobID int64
+		if job != nil {
+			jobID, _ = strconv.ParseInt(*job, 10, 64) // a non-numeric id is shown as #0
+		}
+		k := hfKey{deref(block), jobID}
 		v := get(k)
 		v.haSD += ha
 		v.qtySD += qty
@@ -195,7 +209,7 @@ func (h hkFisik) result(u *route.Unit, acc map[hfKey]*hfVal, unknownHK float64) 
 	}
 	cols = append(cols, cn("hk_sd", "HK s.d.", "HK"))
 
-	var out []Row
+	out := []Row{}
 	for k, v := range acc {
 		r := Row{"blok": blockCode(u, k.block), "pekerjaan": jobLabel(u, k.job), "ha": Round(v.ha, 6), "hk": Round(v.hk, 6),
 			"ha_sd": Round(v.haSD, 6), "hk_sd": Round(v.hkSD, 6)}
