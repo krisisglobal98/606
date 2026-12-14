@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { alokasiTkHtml, alokasiTkSheet, atPeriod, buildAlokasiTk, DAYS } from '@/pages/report/Dopims/alokasiTkLayout'
 import { sheetXml } from '@/utils/xlsx'
+import type { DopimsRow } from '@/services/report/dopimsReportService'
 
 const days = (f: (d: number) => number | null) => Object.fromEntries(DAYS.map((d) => [`d${d}`, f(d)]))
+// The gate sends total as a boolean: wider than DopimsRow says.
 const rows = [
   { bagian: '1. Attendance/Absensi Karyawan', uraian: 'HD', sat: 'HK', ...days((d) => (d <= 30 ? 10 : null)) },
   { bagian: '1. Attendance/Absensi Karyawan', uraian: 'Total Attendance/Absensi', sat: '', total: true, ...days((d) => (d <= 30 ? 12 : null)) },
   { bagian: '5. Varian', uraian: '% Teralokasi', sat: '%', dec: 2, ...days(() => 100) },
-]
+] as unknown as DopimsRow[]
 
 test('alokasi tk: a section head before its rows, values per date, totals marked', () => {
   const lines = buildAlokasiTk(rows)

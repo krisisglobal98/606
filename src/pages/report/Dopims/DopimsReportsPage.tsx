@@ -320,7 +320,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
   const downloadXlsx = () => {
     if (!printable) return
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([printable.xlsx()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    a.href = URL.createObjectURL(new Blob([printable.xlsx() as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
     a.download = printable.file
     a.click()
     URL.revokeObjectURL(a.href)
