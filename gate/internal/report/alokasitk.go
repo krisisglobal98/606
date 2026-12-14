@@ -24,7 +24,8 @@ import (
 //  2. Supervisi panen: attendance rows coded HD by attendance_category_name: Mandor I, Mandor (one row per jobgroup of
 //     the gang: trx_attendance.gangheader_id → ms_gang_header.jobgroup_id → ms_jobgroup), Kerani.
 //  3. Alokasi tenaga kerja: Keuangan.tr_costallocation, sourcetype 'EM' (the stored BKM labour allocation), Σ qty
-//     (HK) per date: targettype FF = Aktivitas Blok, any other = Aktivitas Non Blok. The wage rate is never read.
+//     (HK) per date over the upah lines only (reference_no UPFF = Aktivitas Blok, UPVH = Aktivitas Non Blok; the PREMI
+//     lines repeat the same HK). The wage rate is never read.
 //  4. Jumlah TK aktif (DOD definition, no stored DOPIMS figure): the latest ms_employee_workinfo per employee valid in
 //     the month (in the order of the DOPIMS payroll employee list: valid_from, updated/created, id),
 //     of this BU, join_date ≤ date and (no termination_date or termination_date ≥ date), per ms_employee_status code.
@@ -64,6 +65,8 @@ type atData struct {
 	// Alokasi: Σ qty of EM allocations; allocErr: why it could not be read ("" = read).
 	blok, nonBlok atDays
 	allocErr      string
+	// allocOther: EM lines that are neither upah (UPFF/UPVH) nor premi, left out.
+	allocOther int64
 	// TK aktif per status code; tkErr: why it could not be read.
 	tk    map[string]*atDays
 	tkErr string
@@ -203,9 +206,13 @@ LEFT JOIN ms_jobgroup j ON j.id = g.jobgroup_id WHERE g.id = ANY($1::bigint[])`,
 		}
 	}
 
-	// 3. EM allocations, in a savepoint: without the privilege only this part is empty.
+	// 3. EM allocations, in a savepoint: without the privilege only this part is empty. DOPIMS writes one line per
+	// cost attribute with the same HK: only the upah lines count (UPFF = blok, UPVH = unit); PREMI lines repeat the
+	// HK and are left out; any other prefix is left out and counted in a note.
 	if err := savepoint(ctx, tx, func(s pgx.Tx) error {
-		q, err := s.Query(ctx, `SELECT extract(day FROM c.tanggal)::int, c.targettype = 'FF', COALESCE(sum(c.qty), 0)::float8
+		q, err := s.Query(ctx, `SELECT extract(day FROM c.tanggal)::int,
+       CASE WHEN c.reference_no LIKE 'UPFF %' THEN 1 WHEN c.reference_no LIKE 'UPVH %' THEN 2 WHEN c.reference_no ILIKE 'PREMI%' THEN 3 ELSE 4 END,
+       COALESCE(sum(c.qty), 0)::float8, count(*)
 FROM "Keuangan".tr_costallocation c
 WHERE c.businessunit_id = $1::bigint AND c.sourcetype = 'EM' AND c.is_deleted = false AND c.tanggal >= $2::date AND c.tanggal < $3::date
 GROUP BY 1, 2`, u.ID, from, to)
@@ -214,19 +221,22 @@ GROUP BY 1, 2`, u.ID, from, to)
 		}
 		defer q.Close()
 		for q.Next() {
-			var day int
-			var ff *bool
+			var day, kind int
 			var qty float64
-			if err := q.Scan(&day, &ff, &qty); err != nil {
+			var n int64
+			if err := q.Scan(&day, &kind, &qty, &n); err != nil {
 				return err
 			}
 			if day < 1 || day > 31 {
 				continue
 			}
-			if ff != nil && *ff {
+			switch kind {
+			case 1:
 				d.blok[day] += qty
-			} else {
+			case 2:
 				d.nonBlok[day] += qty
+			case 4:
+				d.allocOther += n
 			}
 		}
 		return q.Err()
@@ -477,8 +487,11 @@ func alokasiResult(d *atData, codes []string, first, last int) *Result {
 	}
 
 	notes := []string{
-		"Absensi dan supervisi: jumlah baris absensi DOPIMS per kode per tanggal (supervisi: baris berkode HD menurut kategori absensi). Alokasi: jumlah HK alokasi BKM DOPIMS (tenaga kerja), blok = sasaran blok.",
+		"Absensi dan supervisi: jumlah baris absensi DOPIMS per kode per tanggal (supervisi: baris berkode HD menurut kategori absensi). Alokasi: jumlah HK alokasi BKM DOPIMS (tenaga kerja) dari baris upah saja: UPFF = blok, UPVH = unit/non blok (baris premi mengulang HK yang sama, tidak dihitung).",
 		"Jumlah TK aktif dan Varian adalah definisi DOD (disetujui pemilik): TK aktif = data kerja terakhir karyawan di BU ini, sudah masuk dan belum keluar pada tanggal itu; HD vs Alokasi = HD − (supervisi + alokasi); % Teralokasi = (supervisi + alokasi) ÷ HD.",
+	}
+	if d.allocOther > 0 {
+		notes = append(notes, fmt.Sprintf("%d baris alokasi BKM berawalan selain UPFF, UPVH atau PREMI tidak dihitung: laporkan ke DOPIMS.", d.allocOther))
 	}
 	for _, e := range []string{d.allocErr, d.tkErr, d.gangErr} {
 		if e != "" {
