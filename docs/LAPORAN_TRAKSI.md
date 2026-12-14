@@ -63,4 +63,4 @@ Untuk tabel tanpa dimensi baris (satu baris total), nyalakan **Ukuran sebagai ba
 
 Setiap tabel atau view wajib punya kolom `business_unit` berisi kode PIMS. Pengguna level Rayon, Divisi, atau
 Kepemilikan butuh kolom rayon/divisi/kepemilikan. Rincian ada di
-`D:\DODSourceMinimal_removed\traksi\PERINTAH_TIM_DATA_TRAKSI.md` dan [DATA_ACCESS.md](DATA_ACCESS.md).
+[PERINTAH_TIM_DATA_TRAKSI.md](PERINTAH_TIM_DATA_TRAKSI.md) dan [DATA_ACCESS.md](DATA_ACCESS.md).

@@ -62,7 +62,7 @@ Status di bawah adalah kondisi `dor_apims_psa` setelah data dummy diisi. Semua 9
 
 **Semua data `dor_apims_psa` saat ini dummy** dan tidak boleh dipakai untuk keputusan. Data asli masuk saat aplikasi live.
 
-Skrip pengisinya (`psa-dummy.ts`) sudah dikeluarkan dari project dan diarsipkan di folder karantina cleanup (`D:\DODSourceMinimal_removed\cleanup\phase3\removed\server\scripts\profile\psa-dummy.ts`). Baris dummy yang pernah ditulisnya **masih ada** di `dor_apims_psa`. Untuk menghapusnya, kembalikan skrip itu ke `server/scripts/profile/` lalu jalankan `remove` dengan target eksplisit (`$env:PSA_DUMMY_DB = 'dor_apims_psa'`; `node --env-file=../.env scripts/profile/psa-dummy.ts remove`). Hanya `dor_apims_psa` yang boleh disentuh; master hanya dibaca.
+Skrip pengisinya (`psa-dummy.ts`) sudah dikeluarkan dari project dan diarsipkan di [docs/archive/psa-dummy.ts](archive/psa-dummy.ts). Baris dummy yang pernah ditulisnya **masih ada** di `dor_apims_psa`. Untuk menghapusnya, salin skrip itu ke `server/scripts/profile/` lalu jalankan `remove` dengan target eksplisit (`$env:PSA_DUMMY_DB = 'dor_apims_psa'`; `node --env-file=../.env scripts/profile/psa-dummy.ts remove`). Hanya `dor_apims_psa` yang boleh disentuh; master hanya dibaca.
 
 Yang pernah ditulis:
 

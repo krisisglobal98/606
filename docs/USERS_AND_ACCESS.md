@@ -30,7 +30,7 @@ Bagian **Akses data** di halaman pengguna menampilkan assignment pengguna (sembi
 - Pengguna tanpa assignment, termasuk administrator aplikasi, tidak melihat data laporan.
 - Aturan lengkap, konfigurasi, dan audit: [DATA_ACCESS.md](DATA_ACCESS.md).
 
-Salinan master lama (`dor_org_*`, *Sinkronkan master*) sudah dipensiunkan: kodenya dikarantina di `D:\DODSourceMinimal_removed\step7`, dan tabelnya dibiarkan (kosong). Kolom cakupan lama di `dor_user` (`level_code`, `*_code`, `ownership_code`) tidak diubah dan tidak dipakai lagi.
+Salinan master lama (`dor_org_*`, *Sinkronkan master*) sudah dipensiunkan: kodenya sudah dihapus (folder karantina dibersihkan pada checkpoint 14 Des 2026), dan tabelnya dibiarkan (kosong). Kolom cakupan lama di `dor_user` (`level_code`, `*_code`, `ownership_code`) tidak diubah dan tidak dipakai lagi.
 
 ## Hak Akses Menu
 
