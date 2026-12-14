@@ -168,6 +168,8 @@ describe('route inventory', () => {
     'GET /api/org/options', 'GET /api/org/status', 'POST /api/org/reload', 'GET /api/profile/status', 'GET /api/profile/vehicles/groups',
     'GET /api/access/menus', 'PUT /api/access/menus', 'POST /api/access/menus/reset',
     'GET /api/dopims-reports',
+    // The data sources offered (labels only: Server DOD, DOPIMS Tim Dev); no report data.
+    'GET /api/dopims-reports/sources',
   ]
   test('every API route is classified (a new route fails this test until reviewed)', async () => {
     const config = { ...accessConfig(), api: { trustedProxies: [], corsOrigin: null } } as never
