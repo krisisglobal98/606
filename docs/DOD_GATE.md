@@ -205,8 +205,7 @@ team's server (master `APIMS`, PT database `APIMS_SAM`, SAM BUs only).
   - Routing is pinned by `DOD_GATE_COMPANY_DB`. Every other BU answers "tidak tersedia di sumber DOPIMS Tim Dev".
 - **Small load.** At most 4 connections, 30 s per query and a 10 s connect timeout, because this is the dev team's
   working database.
-- **No SSL.** The server does not offer SSL, so `sslmode=prefer` is used: plain until the dev team enables TLS.
-  The owner accepted this.
+- **No SSL.** The server does not offer SSL, so `sslmode=disable` is used (owner accepted). With `prefer`, each new connection waited about 150 s for the unanswered TLS request (measured 14 Dec). Switch to `require` once the dev team enables SSL.
 - **Same access rules.** Login, the menu `dopims` and BU/afdeling scope are DOD's, as for Server DOD. Only the
   data source changes.
 - **Kept apart.** Each gate has its own cache. The query log uses `dod-gate-timdev` / `dopims-timdev:<report>`.

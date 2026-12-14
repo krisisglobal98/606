@@ -8,7 +8,8 @@
   DOPIMS team; their values are read from the DOPIMS team's file (keys ALI_DODMIN_USER/PASSWORD and
   ALI_DODGATE_MASTER_USER/PASSWORD) and written to the gate configuration only. No value is ever printed. The gate
   key is the one of gate.env (DOD API calls both gates with DOD_GATE_KEY).
-  The server has no SSL: sslmode prefer (TLS once the dev team enables it, plain until then; owner accepted).
+  The server has no SSL: sslmode disable (owner accepted). With prefer every new connection waited about 150 s for
+  the refused TLS request before falling back (measured 14 Dec): switch to require once the dev team enables SSL.
   Small load on the dev team's working database: at most 4 connections, 30 s per query, idle connections closed.
   The next Deploy-DOD.ps1 / Update-DOD.ps1 installs the service DODMIN-GATE-TIMDEV (127.0.0.1:8183) from it.
   Run elevated (the config folder belongs to administrators).
@@ -44,7 +45,7 @@ $lines = @(
   "DOD_GATE_PG_PORT=$PgPort",
   "DOD_GATE_PG_USER=$($src['ALI_DODMIN_USER'])",
   "DOD_GATE_PG_PASSWORD=$($src['ALI_DODMIN_PASSWORD'])",
-  'DOD_GATE_PG_SSLMODE=prefer',
+  'DOD_GATE_PG_SSLMODE=disable',
   "DOD_GATE_MASTER_PG_USER=$($src['ALI_DODGATE_MASTER_USER'])",
   "DOD_GATE_MASTER_PG_PASSWORD=$($src['ALI_DODGATE_MASTER_PASSWORD'])",
   'DOD_GATE_MASTER_DB=APIMS',
