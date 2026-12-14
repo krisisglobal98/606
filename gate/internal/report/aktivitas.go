@@ -65,7 +65,7 @@ LEFT JOIN LATERAL (SELECT t.attendance_code_id FROM "HR".trx_attendance t
 		},
 		drill: []string{"afdeling", "tgl", "karyawan"}, group: "afdeling_id", label: "afdeling", order: []string{"afdeling", "tgl", "karyawan", "blok"},
 		notes: []string{
-			"Satu baris per karyawan, BKM, blok dan pekerjaan. HK = HK baris upah alokasi BKM DOPIMS untuk karyawan, BKM, blok dan pekerjaan itu; baris tanpa alokasi upah tidak punya HK.",
+			"Satu baris per karyawan, BKM, blok dan pekerjaan. HK = HK baris upah alokasi BKM DOPIMS untuk karyawan, BKM, blok dan pekerjaan itu; HK kosong = BKM belum diposting ke alokasi biaya.",
 			"Qty dalam satuan masing-masing pekerjaan: jumlah qty antar pekerjaan tidak bermakna.",
 		},
 		empty: "Belum ada kegiatan BKM pada periode ini.",

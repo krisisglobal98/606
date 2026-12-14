@@ -247,7 +247,7 @@ func rawatResult(u *route.Unit, raw []rawatRow) *Result {
 	for i := range groups {
 		per(groups[i].Total)
 	}
-	notes := []string{"Rotasi = luas dikerjakan ÷ luas blok dalam periode. Volume memakai satuan kegiatannya, jadi tidak dijumlahkan di subtotal. HK = HK baris upah alokasi BKM DOPIMS untuk blok dan kegiatan itu (sama dengan Aktivitas Harian dan HK & Fisik per Blok)."}
+	notes := []string{"Rotasi = luas dikerjakan ÷ luas blok dalam periode. Volume memakai satuan kegiatannya, jadi tidak dijumlahkan di subtotal. HK = HK baris upah alokasi BKM DOPIMS untuk blok dan kegiatan itu (sama dengan Aktivitas Harian dan HK & Fisik per Blok); HK 0 = BKM belum diposting ke alokasi biaya."}
 	if withBahan > 0 {
 		notes = append(notes, fmt.Sprintf("%s baris memakai bahan; jumlah bahan per item dalam satuannya.", thousands(int64(withBahan))))
 	}
