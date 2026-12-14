@@ -37,7 +37,7 @@ func TestRawatRotasiBahanAndTotals(t *testing.T) {
 		t.Fatalf("unknown block: %v", r2)
 	}
 	tot := res.Total
-	if tot["ha"] != 18.0 || tot["hk"] != int64(7) || tot["hari"] != int64(4) || tot["bahan_GLY"] != 8.5 || tot["qty"] != nil {
+	if tot["ha"] != 18.0 || tot["hk"] != 7.0 || tot["hari"] != int64(4) || tot["bahan_GLY"] != 8.5 || tot["qty"] != nil {
 		t.Fatalf("total: %v", tot)
 	}
 	if len(res.Notes) != 3 {

@@ -16,7 +16,9 @@ import (
 // Rawat: Pemeliharaan per Blok, one row per block × activity of the PERAWATAN module in the period. Definition
 // from DOPIMS (11 Dec 2026):
 //   - trx_blockactivity, modul_name PERAWATAN, is_deleted = false, afdeling of the BU, transdate in the period;
-//   - days worked, first and last day, Σhectare, Σqty (unit differs per activity), HK = distinct (day, employee);
+//   - days worked, first and last day, Σhectare, Σqty (unit differs per activity);
+//   - HK (owner 14 Dec 2026, one HK definition for every report): Σ qty of the upah lines of Keuangan.tr_costallocation
+//     (sourcetype EM, reference_no 'UPFF …') of the block (code after ' - ' in targetcode) and jobcode in the period;
 //   - rotasi = ha ÷ planted hectares of the block (how many times the block was covered in the period);
 //   - material: trx_progress_material (is_deleted = false) of the distinct progress headers of those rows (one header
 //     never spans two block × activity pairs), per item_code, named from mst_material_oracle;
@@ -35,6 +37,7 @@ func (Rawat) Needs() []Need {
 	return []Need{
 		{"FieldOperation", "trx_blockactivity", []string{"transdate", "businessunitdivision_id", "block_id", "activitycode_id", "activitycode_code", "activitycode_name", "modul_name", "hectare", "qty", "employee_workinfo_id", "progressheader_id", "is_deleted"}},
 		{"FieldOperation", "trx_progress_material", []string{"progress_header_id", "item_code", "amount", "is_deleted"}},
+		{"Keuangan", "tr_costallocation", []string{"businessunit_id", "tanggal", "sourcetype", "targetcode", "jobcode_id", "reference_no", "qty", "is_deleted"}},
 	}
 }
 
@@ -47,8 +50,7 @@ const rawatSQL = `WITH b AS (
     AND upper(b.modul_name) = 'PERAWATAN'
 ), g AS (
   SELECT block_id, act, max(budiv) AS budiv, max(code) AS code, max(name) AS name, count(DISTINCT tgl) AS hari,
-         min(tgl) AS awal, max(tgl) AS akhir, COALESCE(sum(hectare), 0) AS ha, COALESCE(sum(qty), 0) AS qty,
-         count(DISTINCT (tgl, emp)) FILTER (WHERE emp IS NOT NULL) AS hk
+         min(tgl) AS awal, max(tgl) AS akhir, COALESCE(sum(hectare), 0) AS ha, COALESCE(sum(qty), 0) AS qty
   FROM b GROUP BY 1, 2
 ), m AS (
   SELECT x.block_id, x.act, jsonb_object_agg(x.item, x.amt) AS bahan
@@ -59,7 +61,7 @@ const rawatSQL = `WITH b AS (
   GROUP BY 1, 2
 )
 SELECT g.block_id, g.act, g.budiv, COALESCE(g.code, ''), COALESCE(g.name, ''), g.hari, to_char(g.awal, 'YYYY-MM-DD'), to_char(g.akhir, 'YYYY-MM-DD'),
-       g.ha::float8, g.qty::float8, g.hk, COALESCE(m.bahan, '{}'::jsonb)::text
+       g.ha::float8, g.qty::float8, COALESCE(m.bahan, '{}'::jsonb)::text
 FROM g LEFT JOIN m ON m.block_id IS NOT DISTINCT FROM g.block_id AND m.act IS NOT DISTINCT FROM g.act`
 
 type rawatRow struct {
@@ -69,7 +71,7 @@ type rawatRow struct {
 	hari        int64
 	awal, akhir string
 	ha, qty     float64
-	hk          int64
+	hk          float64
 	bahan       map[string]float64
 }
 
@@ -82,7 +84,7 @@ func (r Rawat) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 	for rows.Next() {
 		var x rawatRow
 		var bahan string
-		if err := rows.Scan(&x.block, &x.act, &x.budiv, &x.code, &x.name, &x.hari, &x.awal, &x.akhir, &x.ha, &x.qty, &x.hk, &bahan); err != nil {
+		if err := rows.Scan(&x.block, &x.act, &x.budiv, &x.code, &x.name, &x.hari, &x.awal, &x.akhir, &x.ha, &x.qty, &bahan); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(bahan), &x.bahan); err != nil {
@@ -92,6 +94,38 @@ func (r Rawat) Run(ctx context.Context, tx pgx.Tx, u *route.Unit, p Params) (*Re
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// HK: upah lines per block code × jobcode, given to the row of that block and activity.
+	q, err := tx.Query(ctx, `SELECT upper(btrim(split_part(c.targetcode, ' - ', 2))), c.jobcode_id, COALESCE(sum(c.qty), 0)::float8
+FROM "Keuangan".tr_costallocation c
+WHERE c.businessunit_id = $1::bigint AND c.sourcetype = 'EM' AND c.is_deleted = false AND c.tanggal >= $2::date AND c.tanggal < $3::date
+  AND c.reference_no LIKE 'UPFF %'
+GROUP BY 1, 2`, u.ID, p.From.Format("2006-01-02"), p.ToExclusive().Format("2006-01-02"))
+	if err != nil {
+		return nil, err
+	}
+	hk := map[string]float64{}
+	for q.Next() {
+		var code string
+		var job *int64
+		var v float64
+		if err := q.Scan(&code, &job, &v); err != nil {
+			q.Close()
+			return nil, err
+		}
+		hk[code+"|"+strconv.FormatInt(deref(job), 10)] += v
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+	for i := range raw {
+		if raw[i].block == nil {
+			continue
+		}
+		if b, ok := u.Blocks[*raw[i].block]; ok {
+			raw[i].hk = hk[strings.ToUpper(strings.TrimSpace(b.Code))+"|"+strconv.FormatInt(deref(raw[i].act), 10)]
+		}
 	}
 	return rawatResult(u, raw), nil
 }
@@ -132,7 +166,7 @@ func rawatResult(u *route.Unit, raw []rawatRow) *Result {
 		{ID: "ha", Label: "Luas Dikerjakan", Type: "num", Unit: "ha", Decimals: 2, Sum: true},
 		{ID: "rotasi", Label: "Rotasi", Type: "num", Unit: "×", Decimals: 2},
 		{ID: "qty", Label: "Volume", Type: "num", Decimals: 2},
-		{ID: "hk", Label: "HK", Type: "int", Sum: true},
+		{ID: "hk", Label: "HK", Type: "num", Decimals: 2, Sum: true},
 		{ID: "ha_per_hk", Label: "Ha per HK", Type: "num", Unit: "ha", Decimals: 2, Num: "ha", Den: "hk", Scale: 1},
 	}
 	for _, c := range codes {
@@ -176,7 +210,7 @@ func rawatResult(u *route.Unit, raw []rawatRow) *Result {
 		}
 		row := Row{"afdeling": afd, "afdeling_id": afdKey, "blok": blok, "blok_id": blokKey, "kegiatan": keg, "kegiatan_id": actKey,
 			"kode": x.code, "luas_blok_ha": nil, "hari": x.hari, "tgl_awal": x.awal, "tgl_akhir": x.akhir,
-			"ha": Round(x.ha, 6), "rotasi": nil, "qty": Round(x.qty, 6), "hk": x.hk, "ha_per_hk": ratio(x.ha, float64(x.hk))}
+			"ha": Round(x.ha, 6), "rotasi": nil, "qty": Round(x.qty, 6), "hk": Round(x.hk, 6), "ha_per_hk": ratio(x.ha, x.hk)}
 		if luas > 0 {
 			row["luas_blok_ha"] = Round(luas, 6)
 			row["rotasi"] = Round(x.ha/luas, 6)
@@ -213,7 +247,7 @@ func rawatResult(u *route.Unit, raw []rawatRow) *Result {
 	for i := range groups {
 		per(groups[i].Total)
 	}
-	notes := []string{"Rotasi = luas dikerjakan ÷ luas blok dalam periode. Volume memakai satuan kegiatannya, jadi tidak dijumlahkan di subtotal. HK = pekerja berbeda per hari."}
+	notes := []string{"Rotasi = luas dikerjakan ÷ luas blok dalam periode. Volume memakai satuan kegiatannya, jadi tidak dijumlahkan di subtotal. HK = HK baris upah alokasi BKM DOPIMS untuk blok dan kegiatan itu (sama dengan Aktivitas Harian dan HK & Fisik per Blok)."}
 	if withBahan > 0 {
 		notes = append(notes, fmt.Sprintf("%s baris memakai bahan; jumlah bahan per item dalam satuannya.", thousands(int64(withBahan))))
 	}
