@@ -75,11 +75,24 @@ var pphLatest = `SELECT DISTINCT ON (x.employee_nik, COALESCE(x.tax_period_month
   WHERE x.is_deleted = false AND x.businessunit_id = $1::bigint AND x.year = $2::int
   ORDER BY x.employee_nik, COALESCE(x.tax_period_month, x.month), x.revision DESC NULLS LAST, x.id DESC`
 
+// pphActive: the rows the DOPIMS PPh engine itself uses (is_active, not deleted; it always writes revision 0) of the BU
+// and year $2, keyed by the processing month (masa = month, never tax_period_month: a late-termination A1 row carries the
+// termination month there and would collide with that month's TER row).
+var pphActive = `SELECT ` + pphCols("x.") + `, x.month AS masa
+  FROM "HR".trx_pph_refactoring x
+  WHERE x.is_active AND x.is_deleted = false AND x.businessunit_id = $1::bigint AND x.year = $2::int`
+
+// pphA1: the engine's yearly (last-masa) row. pphEarlier: Σ nilai_pajak of the employee's active rows of the same company
+// and year before that row's month (the engine's totalPrevTax), for a row aliased r.
+const pphA1 = `calc_method IN ('A1', 'A1_DEATH', 'A1_INSUFFICIENT')`
+const pphEarlier = `(SELECT COALESCE(sum(y.nilai_pajak), 0) FROM "HR".trx_pph_refactoring y WHERE y.is_active AND y.is_deleted = false
+    AND y.company_id = r.company_id AND y.employee_id = r.employee_id AND y.year = r.year AND y.month < r.month)`
+
 var pphNeed = Need{"HR", "trx_pph_refactoring", []string{"id", "company_id", "businessunit_id", "employee_nik", "employee_name", "year", "month", "tax_period_month",
 	"join_date", "termination_date", "gaji_pokok", "tunjangan_pajak", "tunjangan", "premi", "honor", "premi_asuransi", "natura", "total_income_regular_a", "thr", "bonus",
 	"total_income_all", "biaya_jabatan_regular", "biaya_jabatan_irregular", "jht_employee", "jp_employee", "netto_prev_period", "ptkp", "pkp", "nilai_pajak",
 	"nilai_pajak_regular", "nilai_pajak_irregular", "nilai_pajak_prev_period", "pajak_paid", "revision", "npwp_no", "ptkp_name", "bruto_pajak", "pph_dipotong",
-	"ter_rate", "netto", "is_deleted"}}
+	"ter_rate", "netto", "is_active", "employee_id", "calc_method", "total_biaya_jabatan", "pph_ditanggung_perusahaan", "is_deleted"}}
 
 // pphCols: the granted columns of pphNeed (never employee_tax_id or input_hash).
 func pphCols(prefix string) string {
@@ -129,14 +142,15 @@ func MonitoringPPh() List {
 		needs: []Need{pphNeed},
 		sql: `SELECT employee_nik AS nik, employee_name AS nama, to_char(join_date, 'YYYY-MM-DD') AS tgl_masuk, to_char(termination_date, 'YYYY-MM-DD') AS tgl_keluar,
        npwp_no AS npwp, ptkp_name, masa::bigint AS masa, (COALESCE(jht_employee, 0) + COALESCE(jp_employee, 0))::float8 AS jht_jp,
-       COALESCE(netto, 0)::float8 AS netto, COALESCE(total_income_all, 0)::float8 AS total_income_all` + sel + `
-FROM (` + pphLatest + `) r`,
+       COALESCE(netto, 0)::float8 AS netto, COALESCE(total_income_all, 0)::float8 AS total_income_all, COALESCE(total_biaya_jabatan, 0)::float8 AS total_biaya_jabatan,
+       COALESCE(r.` + pphA1 + `, false) AS is_a1, CASE WHEN r.` + pphA1 + ` THEN ` + pphEarlier + ` END::float8 AS pph_earlier` + sel + `
+FROM (` + pphActive + `) r`,
 		args: yearArgs,
 		cols: append([]Column{ct("karyawan", "Karyawan"), ct("baris", "Baris"), ct("nik", "NIK"), ct("nama", "Nama"), cd("tgl_masuk", "Tgl Masuk"), cd("tgl_keluar", "Tgl Keluar"),
 			ct("npwp", "NPWP"), ct("ptkp_name", "PTKP"), {ID: "urutan", Label: "Urutan", Type: "int"}, ct("kategori", "Kategori"), ct("detail", "Detail")}, mcols...),
 		post:  pphPivot,
 		drill: []string{"karyawan", "baris"}, order: []string{"karyawan", "_urut"},
-		notes: []string{"Revisi terakhir per NIK per masa pajak. Baris 9, 10, 13 dan 19 kumulatif sampai bulan berjalan (kosong setelah bulan terakhir karyawan); kolom Setahun baris 13–23 dibaca dari hasil hitung masa terakhir DOPIMS (Desember, bulan keluar atau mutasi PT; kosong bila masa itu belum diproses): bruto, pengurang, netto, PTKP dan PKP setahun apa adanya; PPh setahun = PPh masa terakhir + PPh masa sebelumnya + PPh PT sebelumnya. Baris lain: jumlah per bulan.",
+		notes: []string{"Baris PPh aktif DOPIMS per NIK per bulan proses. Baris 9, 10, 13 dan 19 kumulatif sampai bulan berjalan (kosong setelah bulan terakhir karyawan); kolom Setahun baris 13–23 dibaca dari baris A1 hasil hitung DOPIMS (masa terakhir: Desember, bulan keluar atau mutasi PT; kosong bila belum diproses): bruto, pengurang, netto, PTKP dan PKP setahun apa adanya; PPh setahun = PPh masa terakhir + PPh masa sebelumnya di PT ini + PPh PT sebelumnya. Baris lain: jumlah per bulan; bila ada PT sebelumnya, bruto setahun lebih besar dari jumlah komponen bulanan (penghasilan PT sebelumnya).",
 			"Tahun = tahun tanggal awal periode."},
 		empty: "Belum ada data PPh 21 pada tahun ini.",
 	}
@@ -220,14 +234,16 @@ func pphPivot(_ *route.Unit, rows []Row) []Row {
 		for k := 13; k <= 23; k++ {
 			set(k, 13, nil)
 		}
-		if val(last, "ptkp") > 0 {
-			earlier := 0.0
-			for m := range e.month {
-				if m < last {
-					earlier += val(m, "nilai_pajak")
-				}
+		fin := 0 // the month of the engine's A1 row
+		for m, r := range e.month {
+			if b, _ := r["is_a1"].(bool); b && m > fin {
+				fin = m
 			}
-			bj := val(last, "biaya_jabatan_regular") + val(last, "biaya_jabatan_irregular")
+		}
+		if fin > 0 {
+			last := fin
+			earlier := val(last, "pph_earlier")
+			bj := val(last, "total_biaya_jabatan")
 			set(13, 13, Round(val(last, "total_income_all"), 2))
 			set(14, 13, Round(bj+val(last, "jht_jp"), 2))
 			set(15, 13, Round(bj, 2))
@@ -405,29 +421,33 @@ func EBupotA1() List {
 		id: "ebupota1", name: "eBupot A1 Tahunan", module: modulePajak, maxDays: 366, scope: "nik",
 		desc:  "Bukti potong A1 tahunan per karyawan untuk tahun tanggal awal: masa awal–akhir, komponen penghasilan, bruto, biaya jabatan, iuran, netto, PTKP, PKP dan PPh setahun.",
 		needs: []Need{pphNeed},
-		sql: `WITH r AS (` + pphLatest + `), l AS (
-  SELECT DISTINCT ON (employee_nik) employee_nik, employee_name, npwp_no, company_id, ptkp_name, masa, COALESCE(ptkp, 0) AS ptkp, COALESCE(pkp, 0) AS pkp,
-         COALESCE(netto, 0) AS netto, COALESCE(netto_prev_period, 0) AS netto_prev, COALESCE(total_income_all, 0) AS bruto,
-         COALESCE(biaya_jabatan_regular, 0) + COALESCE(biaya_jabatan_irregular, 0) AS biaya_jabatan, COALESCE(jht_employee, 0) + COALESCE(jp_employee, 0) AS iuran,
-         COALESCE(nilai_pajak_regular, 0) AS pph_last, COALESCE(nilai_pajak_prev_period, 0) AS pph_prev_pt
-  FROM r ORDER BY employee_nik, masa DESC
+		sql: `WITH l AS (
+  SELECT DISTINCT ON (r.company_id, r.employee_id) r.company_id, r.employee_id, r.employee_nik, r.employee_name, r.npwp_no, r.ptkp_name, r.month,
+         COALESCE(r.tax_period_month, r.month) AS masa_akhir, COALESCE(r.ptkp, 0) AS ptkp, COALESCE(r.pkp, 0) AS pkp, COALESCE(r.netto, 0) AS netto,
+         COALESCE(r.netto_prev_period, 0) AS netto_prev, COALESCE(r.total_income_all, 0) AS bruto, COALESCE(r.total_biaya_jabatan, 0) AS biaya_jabatan,
+         COALESCE(r.jht_employee, 0) + COALESCE(r.jp_employee, 0) AS iuran, COALESCE(r.nilai_pajak_regular, 0) AS pph_last,
+         COALESCE(r.nilai_pajak_prev_period, 0) AS pph_prev_pt, COALESCE(r.pph_dipotong, 0) AS pph_dipotong, COALESCE(r.pph_ditanggung_perusahaan, 0) AS pph_ditanggung
+  FROM "HR".trx_pph_refactoring r
+  WHERE r.is_active AND r.is_deleted = false AND r.businessunit_id = $1::bigint AND r.year = $2::int AND r.` + pphA1 + `
+  ORDER BY r.company_id, r.employee_id, r.month DESC, r.id DESC
 ), a AS (
-  SELECT r.employee_nik, min(r.masa) AS masa_awal, sum(COALESCE(r.gaji_pokok, 0)) AS gaji, sum(COALESCE(r.tunjangan_pajak, 0)) AS tunjangan_pph,
-         sum(COALESCE(r.tunjangan, 0) + COALESCE(r.premi, 0)) AS tunjangan_lain, sum(COALESCE(r.honor, 0)) AS honor, sum(COALESCE(r.premi_asuransi, 0)) AS premi_asuransi,
-         sum(COALESCE(r.natura, 0)) AS natura, sum(COALESCE(r.thr, 0) + COALESCE(r.bonus, 0)) AS thr_bonus,
-         COALESCE(sum(r.nilai_pajak) FILTER (WHERE r.masa < l.masa), 0) AS pph_earlier
-  FROM r JOIN l ON l.employee_nik = r.employee_nik GROUP BY r.employee_nik
+  SELECT l.company_id, l.employee_id, min(y.month) AS masa_awal, sum(COALESCE(y.gaji_pokok, 0)) AS gaji, sum(COALESCE(y.tunjangan_pajak, 0)) AS tunjangan_pph,
+         sum(COALESCE(y.tunjangan, 0) + COALESCE(y.premi, 0)) AS tunjangan_lain, sum(COALESCE(y.honor, 0)) AS honor, sum(COALESCE(y.premi_asuransi, 0)) AS premi_asuransi,
+         sum(COALESCE(y.natura, 0)) AS natura, sum(COALESCE(y.thr, 0) + COALESCE(y.bonus, 0)) AS thr_bonus,
+         COALESCE(sum(y.nilai_pajak) FILTER (WHERE y.month < l.month), 0) AS pph_earlier
+  FROM l JOIN "HR".trx_pph_refactoring y ON y.is_active AND y.is_deleted = false AND y.company_id = l.company_id AND y.employee_id = l.employee_id
+       AND y.year = $2::int AND y.month <= l.month
+  GROUP BY l.company_id, l.employee_id
 )
-SELECT $2::int::text AS tahun_pajak, lpad(a.masa_awal::text, 2, '0') AS masa_awal, lpad(l.masa::text, 2, '0') AS masa_akhir, a.employee_nik AS nik_karyawan,
-       a.employee_nik AS nik, l.employee_name AS nama, l.npwp_no AS _npwp, COALESCE(l.company_id, 0) AS _company, l.ptkp_name AS status_ptkp,
+SELECT $2::int::text AS tahun_pajak, lpad(a.masa_awal::text, 2, '0') AS masa_awal, lpad(l.masa_akhir::text, 2, '0') AS masa_akhir, l.employee_nik AS nik_karyawan,
+       l.employee_nik AS nik, l.employee_name AS nama, l.npwp_no AS _npwp, COALESCE(l.company_id, 0) AS _company, l.ptkp_name AS status_ptkp,
        '21-100-01' AS kode_objek_pajak, a.gaji::float8 AS gaji, a.tunjangan_pph::float8 AS tunjangan_pph, a.tunjangan_lain::float8 AS tunjangan_lain,
        a.honor::float8 AS honor, a.premi_asuransi::float8 AS premi_asuransi, a.natura::float8 AS natura, a.thr_bonus::float8 AS thr_bonus, l.bruto::float8 AS bruto,
        l.biaya_jabatan::float8 AS biaya_jabatan, l.iuran::float8 AS iuran_pensiun_jht, l.netto::float8 AS netto,
        l.netto_prev::float8 AS netto_sebelumnya, l.ptkp::float8 AS ptkp, l.pkp::float8 AS pkp,
-       (l.pph_last + a.pph_earlier + l.pph_prev_pt)::float8 AS pph_setahun, (a.pph_earlier + l.pph_prev_pt)::float8 AS pph_sebelumnya,
-       l.pph_last::float8 AS pph_masa_akhir, int8(1) AS bukti
-FROM a JOIN l ON l.employee_nik = a.employee_nik
-WHERE l.ptkp > 0`,
+       (l.pph_last + a.pph_earlier + l.pph_prev_pt)::float8 AS pph_setahun, a.pph_earlier::float8 AS pph_sebelumnya, l.pph_prev_pt::float8 AS pph_pt_sebelumnya,
+       l.pph_last::float8 AS pph_masa_akhir, l.pph_dipotong::float8 AS pph_dipotong, l.pph_ditanggung::float8 AS pph_ditanggung, int8(1) AS bukti
+FROM a JOIN l ON l.company_id = a.company_id AND l.employee_id = a.employee_id`,
 		args: yearArgs,
 		cols: []Column{ct("karyawan", "Karyawan"), ct("tahun_pajak", "Tahun Pajak"), ct("masa_awal", "Masa Awal"), ct("masa_akhir", "Masa Akhir"),
 			ct("nik_karyawan", "NIK Karyawan"), ct("nama", "Nama"), ct("jenis_id_penerima", "Jenis ID Penerima"), ct("id_penerima", "ID Penerima"), ct("status_ptkp", "Status PTKP"),
@@ -435,14 +455,15 @@ WHERE l.ptkp > 0`,
 			cn("tunjangan_lain", "Tunjangan Lain", "Rp"), cn("honor", "Honor", "Rp"), cn("premi_asuransi", "Premi Asuransi", "Rp"), cn("natura", "Natura", "Rp"),
 			cn("thr_bonus", "THR / Bonus", "Rp"), cn("bruto", "Bruto", "Rp"), cn("biaya_jabatan", "Biaya Jabatan", "Rp"), cn("iuran_pensiun_jht", "Iuran Pensiun / JHT", "Rp"),
 			cn("netto", "Netto", "Rp"), cn("netto_sebelumnya", "Netto Sebelumnya", "Rp"), cn("ptkp", "PTKP", "Rp"), cn("pkp", "PKP", "Rp"), cn("pph_setahun", "PPh Setahun", "Rp"),
-			cn("pph_sebelumnya", "PPh Sebelumnya", "Rp"), cn("pph_masa_akhir", "PPh Masa Akhir", "Rp"), ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda")},
+			cn("pph_sebelumnya", "PPh Masa Sebelumnya (PT Ini)", "Rp"), cn("pph_pt_sebelumnya", "PPh PT Sebelumnya", "Rp"),
+			cn("pph_masa_akhir", "PPh Masa Akhir (Kurang / Lebih)", "Rp"), cn("pph_dipotong", "PPh Dipotong", "Rp"), cn("pph_ditanggung", "PPh Ditanggung Perusahaan", "Rp"), ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda")},
 		enrich: taxIDs,
 		export: []string{"tahun_pajak", "masa_awal", "masa_akhir", "nik_karyawan", "nama", "jenis_id_penerima", "id_penerima", "status_ptkp", "kode_objek_pajak",
 			"gaji", "tunjangan_pph", "tunjangan_lain", "honor", "premi_asuransi", "natura", "thr_bonus", "bruto", "biaya_jabatan", "iuran_pensiun_jht", "netto",
-			"netto_sebelumnya", "ptkp", "pkp", "pph_setahun", "pph_sebelumnya", "pph_masa_akhir", "id_tku_pemotong"},
+			"netto_sebelumnya", "ptkp", "pkp", "pph_setahun", "pph_sebelumnya", "pph_pt_sebelumnya", "pph_masa_akhir", "id_tku_pemotong"},
 		prep:  func(_ *route.Unit, r Row) { r["karyawan"] = person(r["nik_karyawan"], r["nama"]) },
 		drill: []string{"karyawan"}, order: []string{"karyawan"},
-		notes: []string{"Hanya karyawan yang masa terakhirnya (Desember, bulan keluar atau mutasi PT) sudah diproses DOPIMS pada tahun tanggal awal; revisi terakhir per masa. Bruto, biaya jabatan, iuran, netto, PTKP dan PKP setahun dibaca apa adanya dari hasil hitung masa terakhir; netto sebelumnya hanya informasi (sudah termasuk di bruto). PPh setahun = PPh masa terakhir + PPh masa sebelumnya di PT ini + PPh PT sebelumnya. Gaji s.d. THR / bonus = jumlah per masa.",
+		notes: []string{"Satu bukti per karyawan × PT yang baris A1-nya (masa terakhir: Desember, bulan keluar atau mutasi PT) sudah diproses DOPIMS pada tahun tanggal awal; baris PPh aktif DOPIMS. Bruto, biaya jabatan, iuran, netto, PTKP dan PKP setahun dibaca apa adanya dari baris A1; netto sebelumnya hanya informasi (sudah termasuk di bruto). PPh setahun = PPh masa akhir + PPh masa sebelumnya di PT ini + PPh PT sebelumnya. Gaji s.d. THR / bonus = jumlah bulanan di PT ini; bila ada PT sebelumnya, bruto lebih besar dari jumlah itu.",
 			taxMasterNote},
 		empty: "Belum ada karyawan yang masa terakhir PPh 21-nya sudah diproses DOPIMS pada tahun ini.",
 	}
