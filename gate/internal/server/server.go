@@ -113,6 +113,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	if s.pools != nil {
 		n, inUse, max := s.pools.Stats()
 		out["pools"], out["connectionsInUse"], out["maxConnections"] = n, inUse, max
+		out["connectionRetries"] = s.pools.Retries()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()

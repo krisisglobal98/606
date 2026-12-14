@@ -162,6 +162,10 @@ On the server: `D:\DODMinimal\config\gate.env`. In development you choose the fi
 | `DOD_GATE_POOL_PER_DB` | 3 (1–10) | Connections per PT database. |
 | `DOD_GATE_MAX_CONNS` | 60 | Connections for the whole gate. |
 | `DOD_GATE_POOL_IDLE` | 2m | How long an unused connection stays open. |
+| `DOD_GATE_POOL_REUSE` | on | `off`: each request opens its own connections and closes them when done (DOPIMS Tim Dev). |
+| `DOD_GATE_READ_STALL` | off | A read that receives nothing for this long ends; the read-only work is retried on a fresh connection, at most 3 times. Remote sources only: a long query sends nothing until it is done. `/health` shows `connectionRetries`. |
+| `DOD_GATE_RUN_TIMEOUT` | 60s | Hard limit of one database use: the connection is closed and released by then, whatever the network does. |
+| `DOD_GATE_QUEUE_WAIT` | 20s | How long a request waits for a free gate connection before "sibuk". Many users at once queue; reports usually take well under a second. |
 | `DOD_GATE_STATEMENT_TIMEOUT` / `DOD_GATE_LOCK_TIMEOUT` | 30s / 2s | Query time limits. |
 | `DOD_GATE_CACHE_SECONDS` | 60 | How long a result is cached. |
 | `DOD_GATE_MAX_DAYS` | 366 (1–366) | Upper limit of the period for all reports; each report also has its own (31, 92, Mangkir 184, BJR 366). |
@@ -204,7 +208,11 @@ team's server (master `APIMS`, PT database `APIMS_SAM`, SAM BUs only).
     from the DOPIMS team's file and prints no value.
   - Routing is pinned by `DOD_GATE_COMPANY_DB`. Every other BU answers "tidak tersedia di sumber DOPIMS Tim Dev".
 - **Small load.** At most 4 connections, 30 s per query and a 10 s connect timeout, because this is the dev team's
-  working database.
+  working database. Each request opens its own connections and closes them when done (`DOD_GATE_POOL_REUSE=off`).
+- **Stalls.** Go connections from the DOD server to that server stall now and then: data stops arriving mid-result,
+  about 1 in 5 connections, measured 14 Dec 2026. psql and node-postgres on the same server never stall. The gate
+  ends a read that receives nothing for 3 s and runs the work again on a fresh connection (`DOD_GATE_READ_STALL=3s`,
+  at most 3 times; hard limit 45 s). A stalled report therefore takes a few seconds longer instead of failing.
 - **No SSL.** The server does not offer SSL, so `sslmode=disable` is used (owner accepted). With `prefer`, each new connection waited about 150 s for the unanswered TLS request (measured 14 Dec). Switch to `require` once the dev team enables SSL.
 - **Same access rules.** Login, the menu `dopims` and BU/afdeling scope are DOD's, as for Server DOD. Only the
   data source changes.

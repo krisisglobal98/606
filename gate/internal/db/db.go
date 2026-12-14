@@ -11,6 +11,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,9 @@ type Pools struct {
 	slots chan struct{}
 	wait  time.Duration
 
+	// retries: database uses run again because their connection broke or stalled (shown by /health).
+	retries atomic.Int64
+
 	mu    sync.Mutex
 	pools map[string]*pool
 	stop  chan struct{}
@@ -40,7 +44,7 @@ type Pools struct {
 }
 
 func New(cfg *config.Config) *Pools {
-	p := &Pools{cfg: cfg, slots: make(chan struct{}, cfg.MaxConns), wait: 5 * time.Second, pools: map[string]*pool{}, stop: make(chan struct{})}
+	p := &Pools{cfg: cfg, slots: make(chan struct{}, cfg.MaxConns), wait: cfg.QueueWait, pools: map[string]*pool{}, stop: make(chan struct{})}
 	go p.janitor()
 	return p
 }
@@ -81,9 +85,9 @@ func (p *Pools) get(ctx context.Context, db string) (*pgxpool.Pool, error) {
 	cc := pc.ConnConfig
 	cc.Host, cc.Port, cc.User, cc.Password, cc.Database = s.Host, uint16(s.Port), s.User, s.Password, db
 	cc.ConnectTimeout = p.cfg.ConnectTimeout
-	// TCP keepalive every 15 s: a remote server behind NAT (the DOPIMS Tim Dev server) otherwise drops an idle
-	// connection silently, and its next query waits ~19 s for the network to give up (seen 14 Dec 2026).
-	cc.DialFunc = (&net.Dialer{Timeout: p.cfg.ConnectTimeout, KeepAlive: 15 * time.Second}).DialContext
+	// TCP keepalive every 15 s (a remote server behind NAT drops idle connections silently), and for a remote source
+	// a read that receives nothing for ReadStall ends (stall.go).
+	cc.DialFunc = stallDialer(p.cfg.ConnectTimeout, p.cfg.ReadStall)
 	cc.RuntimeParams = map[string]string{"application_name": "dod-gate", "default_transaction_read_only": "on"}
 	if err := tlsFor(&cc.Config, s.SSLMode); err != nil {
 		return nil, err
@@ -132,6 +136,9 @@ func (p *Pools) Close() {
 	}
 }
 
+// Retries: database uses run again on a fresh connection since start (broken or stalled connections).
+func (p *Pools) Retries() int64 { return p.retries.Load() }
+
 // Stats: open pools and gate connections in use.
 func (p *Pools) Stats() (pools int, inUse int, max int) {
 	p.mu.Lock()
@@ -153,15 +160,19 @@ func (p *Pools) ReadOnly(ctx context.Context, db string, fn func(pgx.Tx) error) 
 		return ErrBusy
 	}
 	defer func() { <-p.slots }()
+	// A hard limit for this use: whatever the network does, the connection is closed and released by then.
+	ctx, stop := context.WithTimeout(ctx, p.cfg.RunTimeout)
+	defer stop()
 
 	pp, err := p.get(ctx, db)
 	if err != nil {
 		return err
 	}
 	err = p.readOnce(ctx, pp, fn)
-	if err != nil && ctx.Err() == nil && connLost(err) {
-		// The connection broke (dropped by the network while idle): the work is read-only, so it is run again once on
-		// fresh connections. The other idle connections of the pool are likely just as dead: closed first.
+	for try := 0; try < 3 && err != nil && ctx.Err() == nil && connLost(err); try++ {
+		p.retries.Add(1)
+		// The connection broke or stalled: the work is read-only, so it is run again on fresh connections (at most
+		// three times). The other idle connections of the pool are likely just as dead: closed first.
 		pp.Reset()
 		err = p.readOnce(ctx, pp, fn)
 	}
@@ -179,7 +190,21 @@ func connLost(err error) bool {
 }
 
 func (p *Pools) readOnce(ctx context.Context, pp *pgxpool.Pool, fn func(pgx.Tx) error) error {
-	tx, err := pp.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	c, err := pp.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if p.cfg.PoolReuse {
+			c.Release()
+			return
+		}
+		// Not reused: taken out of the pool and closed now (Terminate to the server, socket closed).
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = c.Hijack().Close(closeCtx)
+	}()
+	tx, err := c.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return err
 	}

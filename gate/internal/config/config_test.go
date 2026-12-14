@@ -111,3 +111,17 @@ func TestCompanyDB(t *testing.T) {
 		t.Fatalf("set: %v %v %v", err, c.CompanyDB, c.ConnectTimeout)
 	}
 }
+
+func TestRemoteSourceSettings(t *testing.T) {
+	c, err := Parse(env(base), "x")
+	if err != nil || !c.PoolReuse || c.ReadStall != 0 || c.RunTimeout != 60*time.Second || c.QueueWait != 20*time.Second {
+		t.Fatalf("defaults: %v reuse=%v stall=%v run=%v queue=%v", err, c.PoolReuse, c.ReadStall, c.RunTimeout, c.QueueWait)
+	}
+	c, err = Parse(env(with(map[string]string{"DOD_GATE_POOL_REUSE": "off", "DOD_GATE_READ_STALL": "3s", "DOD_GATE_RUN_TIMEOUT": "45s", "DOD_GATE_QUEUE_WAIT": "30s"})), "x")
+	if err != nil || c.PoolReuse || c.ReadStall != 3*time.Second || c.RunTimeout != 45*time.Second || c.QueueWait != 30*time.Second {
+		t.Fatalf("set: %v %+v", err, c)
+	}
+	if _, err := Parse(env(with(map[string]string{"DOD_GATE_POOL_REUSE": "maybe"})), "x"); err == nil {
+		t.Fatal("bad DOD_GATE_POOL_REUSE accepted")
+	}
+}

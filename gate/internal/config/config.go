@@ -44,9 +44,19 @@ type Config struct {
 	// ConnectTimeout: how long a new database connection may take (a remote source needs more than local).
 	ConnectTimeout time.Duration
 
-	PoolPerDB        int32
-	MaxConns         int
-	PoolIdle         time.Duration
+	PoolPerDB int32
+	MaxConns  int
+	PoolIdle  time.Duration
+	// PoolReuse: keep connections open between requests (off: each request opens its own connections and closes them
+	// when done; for a remote server that stalls on connections reused after a short idle, the DOPIMS Tim Dev server).
+	PoolReuse bool
+	// ReadStall: a database read that receives nothing for this long ends and the work is retried on a fresh
+	// connection (0 = off). For a remote source only: a long query legitimately sends nothing until it is done.
+	ReadStall time.Duration
+	// QueueWait: how long a request waits for a free gate connection before "sibuk" (many users at once queue).
+	QueueWait time.Duration
+	// RunTimeout: hard limit of one database use (all its statements); the connection is then closed, never left hanging.
+	RunTimeout       time.Duration
 	StatementTimeout time.Duration
 	LockTimeout      time.Duration
 	Cache            time.Duration
@@ -244,6 +254,21 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	c.PoolPerDB = int32(num("DOD_GATE_POOL_PER_DB", 3, 1, 10))
 	c.MaxConns = num("DOD_GATE_MAX_CONNS", 60, 1, 400)
 	c.PoolIdle = dur("DOD_GATE_POOL_IDLE", 2*time.Minute, 10*time.Second, time.Hour)
+	switch v := strings.ToLower(str("DOD_GATE_POOL_REUSE", "on")); v {
+	case "on", "true", "1":
+		c.PoolReuse = true
+	case "off", "false", "0":
+		c.PoolReuse = false
+	default:
+		bad("DOD_GATE_POOL_REUSE", "harus on atau off")
+	}
+	if v := str("DOD_GATE_READ_STALL", ""); v == "0" || v == "off" {
+		c.ReadStall = 0
+	} else {
+		c.ReadStall = dur("DOD_GATE_READ_STALL", 0, time.Second, 5*time.Minute)
+	}
+	c.QueueWait = dur("DOD_GATE_QUEUE_WAIT", 20*time.Second, time.Second, 2*time.Minute)
+	c.RunTimeout = dur("DOD_GATE_RUN_TIMEOUT", 60*time.Second, 5*time.Second, 10*time.Minute)
 	c.StatementTimeout = dur("DOD_GATE_STATEMENT_TIMEOUT", 30*time.Second, time.Second, 5*time.Minute)
 	c.LockTimeout = dur("DOD_GATE_LOCK_TIMEOUT", 2*time.Second, 100*time.Millisecond, time.Minute)
 	c.Cache = time.Duration(num("DOD_GATE_CACHE_SECONDS", 60, 0, 600)) * time.Second

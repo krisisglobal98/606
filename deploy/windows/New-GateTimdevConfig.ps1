@@ -10,7 +10,9 @@
   key is the one of gate.env (DOD API calls both gates with DOD_GATE_KEY).
   The server has no SSL: sslmode disable (owner accepted). With prefer every new connection waited about 150 s for
   the refused TLS request before falling back (measured 14 Dec): switch to require once the dev team enables SSL.
-  Small load on the dev team's working database: at most 4 connections, 30 s per query, idle connections closed.
+  Small load on the dev team's working database: at most 4 connections, 30 s per query. Each request opens its own
+  connections and closes them when done (no reuse), a read that receives nothing for 3 s is retried on a fresh
+  connection (Go connections from this server to that one stall now and then, measured 14 Dec), 45 s hard limit.
   The next Deploy-DOD.ps1 / Update-DOD.ps1 installs the service DODMIN-GATE-TIMDEV (127.0.0.1:8183) from it.
   Run elevated (the config folder belongs to administrators).
 #>
@@ -54,7 +56,9 @@ $lines = @(
   'DOD_GATE_MAX_CONNS=4',
   'DOD_GATE_STATEMENT_TIMEOUT=30s',
   'DOD_GATE_CONNECT_TIMEOUT=10s',
-  'DOD_GATE_POOL_IDLE=2m'
+  'DOD_GATE_POOL_REUSE=off',
+  'DOD_GATE_READ_STALL=3s',
+  'DOD_GATE_RUN_TIMEOUT=45s'
 )
 [IO.File]::WriteAllText($target, (($lines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 $lines = $null; $src = $null; $gate = $null
