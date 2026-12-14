@@ -133,7 +133,7 @@ func PPh() List {
 		desc: "PPh 21 per karyawan per bulan (revisi terakhir): PTKP, metode, kategori dan tarif TER, bruto, penghasilan, netto, PKP, pajak, dipotong dan ditanggung perusahaan.",
 		needs: []Need{{"HR", "trx_pph_refactoring", []string{"id", "businessunit_id", "employee_workinfo_id", "employee_nik", "employee_name", "year", "month", "ptkp_name",
 			"tax_method_code", "ter_category", "ter_rate", "bruto_pajak", "total_income_all", "netto", "pkp", "nilai_pajak", "pph_dipotong", "pph_ditanggung_perusahaan",
-			"revision", "status", "is_deleted"}}},
+			"revision", "status", "is_active", "is_deleted"}}},
 		sql: `SELECT DISTINCT ON (x.employee_workinfo_id, x.year, x.month)
        x.employee_workinfo_id AS _emp, x.year::bigint AS tahun, x.month::bigint AS bulan, x.employee_nik AS nik, x.employee_name AS nama, x.ptkp_name AS ptkp,
        x.tax_method_code AS metode, x.ter_category AS ter_kategori, x.ter_rate::float8 AS ter_rate, x.bruto_pajak::float8 AS bruto_pajak,
@@ -141,7 +141,7 @@ func PPh() List {
        x.pph_dipotong::float8 AS pph_dipotong, x.pph_ditanggung_perusahaan::float8 AS pph_ditanggung, COALESCE(x.revision, 0)::bigint AS revisi, x.status,
        to_char(make_date(x.year, x.month, 1), 'YYYY-MM') AS periode, int8(1) AS baris_n
 FROM "HR".trx_pph_refactoring x
-WHERE x.is_deleted = false AND x.businessunit_id = $1::bigint AND x.year * 100 + x.month BETWEEN $2::int AND $3::int
+WHERE x.is_active AND x.is_deleted = false AND x.businessunit_id = $1::bigint AND x.year * 100 + x.month BETWEEN $2::int AND $3::int
 ORDER BY x.employee_workinfo_id, x.year, x.month, x.revision DESC NULLS LAST, x.id DESC`,
 		args: buMonthArgs,
 		cols: []Column{ct("periode", "Bulan"), ct("karyawan", "Karyawan"), ct("nik", "NIK"), ct("nama", "Nama"), ci("baris_n", "Karyawan-Bulan"),
@@ -151,7 +151,7 @@ ORDER BY x.employee_workinfo_id, x.year, x.month, x.revision DESC NULLS LAST, x.
 			{ID: "revisi", Label: "Revisi", Type: "int"}, ct("status", "Status")},
 		prep:  setPerson("nik", "nama", "karyawan"),
 		drill: []string{"periode", "karyawan"}, group: "periode", label: "periode", order: []string{"periode", "karyawan"},
-		notes: []string{"Hasil hitung PPh 21 DOPIMS dibaca apa adanya: satu baris per karyawan per bulan, revisi terakhir. NPWP tidak dibaca."},
+		notes: []string{"Hasil hitung PPh 21 DOPIMS dibaca apa adanya: baris aktif DOPIMS, satu baris per karyawan per bulan proses. NPWP tidak dibaca."},
 		empty: "Belum ada data PPh 21 pada periode ini.",
 	}
 }

@@ -68,13 +68,6 @@ func pad2(v any) string {
 	return strconv.FormatInt(n, 10)
 }
 
-// pphLatest: the last revision of trx_pph_refactoring per NIK × tax month (masa = tax_period_month, else month) of
-// the BU and year $2.
-var pphLatest = `SELECT DISTINCT ON (x.employee_nik, COALESCE(x.tax_period_month, x.month)) ` + pphCols("x.") + `, COALESCE(x.tax_period_month, x.month) AS masa
-  FROM "HR".trx_pph_refactoring x
-  WHERE x.is_deleted = false AND x.businessunit_id = $1::bigint AND x.year = $2::int
-  ORDER BY x.employee_nik, COALESCE(x.tax_period_month, x.month), x.revision DESC NULLS LAST, x.id DESC`
-
 // pphActive: the rows the DOPIMS PPh engine itself uses (is_active, not deleted; it always writes revision 0) of the BU
 // and year $2, keyed by the processing month (masa = month, never tax_period_month: a late-termination A1 row carries the
 // termination month there and would collide with that month's TER row).
@@ -92,7 +85,7 @@ var pphNeed = Need{"HR", "trx_pph_refactoring", []string{"id", "company_id", "bu
 	"join_date", "termination_date", "gaji_pokok", "tunjangan_pajak", "tunjangan", "premi", "honor", "premi_asuransi", "natura", "total_income_regular_a", "thr", "bonus",
 	"total_income_all", "biaya_jabatan_regular", "biaya_jabatan_irregular", "jht_employee", "jp_employee", "netto_prev_period", "ptkp", "pkp", "nilai_pajak",
 	"nilai_pajak_regular", "nilai_pajak_irregular", "nilai_pajak_prev_period", "pajak_paid", "revision", "npwp_no", "ptkp_name", "bruto_pajak", "pph_dipotong",
-	"ter_rate", "netto", "is_active", "employee_id", "calc_method", "total_biaya_jabatan", "pph_ditanggung_perusahaan", "is_deleted"}}
+	"ter_rate", "netto", "is_active", "employee_id", "calc_method", "total_biaya_jabatan", "pph_ditanggung_perusahaan", "corrected_by_pph_id", "is_deleted"}}
 
 // pphCols: the granted columns of pphNeed (never employee_tax_id or input_hash).
 func pphCols(prefix string) string {
@@ -384,15 +377,15 @@ func EBupot() List {
 		id: "ebupot", name: "eBupot PPh 21 Bulanan", module: modulePajak, maxDays: 366, scope: "nik",
 		desc:  "Bukti potong PPh 21 bulanan (BPMP pegawai tetap) untuk Coretax per karyawan per masa: identitas penerima, PTKP, kode objek, bruto, tarif TER, PPh dipotong dan ID TKU pemotong.",
 		needs: []Need{pphNeed},
-		sql: `WITH r AS (` + strings.Replace(pphLatest, "x.year = $2::int", "x.year BETWEEN $2::int AND $3::int", 1) + `)
+		sql: `WITH r AS (` + strings.Replace(pphActive, "x.year = $2::int", "x.year BETWEEN $2::int AND $3::int", 1) + `)
 SELECT r.year::text AS tahun_pajak, lpad(r.masa::text, 2, '0') AS masa_pajak, r.employee_nik AS nik_karyawan, r.employee_nik AS nik, r.employee_name AS nama,
        r.npwp_no AS _npwp, COALESCE(r.company_id, 0) AS _company, r.ptkp_name AS status_ptkp, '21-100-01' AS kode_objek_pajak, 'N/A' AS fasilitas,
        COALESCE(r.bruto_pajak, r.total_income_all, 0)::float8 AS penghasilan_bruto, r.ter_rate::float8 AS tarif_ter,
        COALESCE(r.pph_dipotong, r.nilai_pajak, 0)::float8 AS pph_dipotong,
-       to_char((make_date(r.year, r.masa, 1) + interval '1 month' - interval '1 day')::date, 'YYYY-MM-DD') AS tgl_pemotongan, int8(1) AS bukti
+       to_char((make_date(r.year, r.masa, 1) + interval '1 month' - interval '1 day')::date, 'YYYY-MM-DD') AS tgl_pemotongan, int8(1) AS bukti,
+       CASE WHEN r.corrected_by_pph_id IS NOT NULL THEN 'DIKOREKSI A1' ELSE '' END AS koreksi
 FROM r
-WHERE make_date(r.year, r.masa, 1) >= $4::date AND make_date(r.year, r.masa, 1) < $5::date AND r.masa <> 12
-  AND NOT (r.termination_date IS NOT NULL AND extract(year FROM r.termination_date) = r.year AND extract(month FROM r.termination_date) = r.masa)`,
+WHERE make_date(r.year, r.masa, 1) >= $4::date AND make_date(r.year, r.masa, 1) < $5::date AND NOT COALESCE(r.` + pphA1 + `, false)`,
 		args: func(u *route.Unit, p Params) []any {
 			return []any{u.ID, p.From.Year(), p.To.Year(), p.From.Format("2006-01-02"), p.ToExclusive().Format("2006-01-02")}
 		},
@@ -400,7 +393,7 @@ WHERE make_date(r.year, r.masa, 1) >= $4::date AND make_date(r.year, r.masa, 1) 
 			ct("nik_karyawan", "NIK Karyawan"), ct("nama", "Nama"), ct("jenis_id_penerima", "Jenis ID Penerima"), ct("id_penerima", "ID Penerima"),
 			ct("status_ptkp", "Status PTKP"), ct("kode_objek_pajak", "Kode Objek Pajak"), ct("fasilitas", "Fasilitas"), ci("bukti", "Bukti Potong"),
 			cn("penghasilan_bruto", "Penghasilan Bruto", "Rp"), cv("tarif_ter", "Tarif TER", "%"), cn("pph_dipotong", "PPh Dipotong", "Rp"),
-			ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda"), cd("tgl_pemotongan", "Tgl Pemotongan")},
+			ct("id_tku_pemotong", "ID TKU Pemotong"), ct("tanda", "Tanda"), cd("tgl_pemotongan", "Tgl Pemotongan"), ct("koreksi", "Koreksi")},
 		enrich: taxIDs,
 		export: []string{"tahun_pajak", "masa_pajak", "nik_karyawan", "nama", "jenis_id_penerima", "id_penerima", "status_ptkp", "kode_objek_pajak", "fasilitas",
 			"penghasilan_bruto", "tarif_ter", "pph_dipotong", "id_tku_pemotong", "tgl_pemotongan"},
@@ -409,7 +402,7 @@ WHERE make_date(r.year, r.masa, 1) >= $4::date AND make_date(r.year, r.masa, 1) 
 			r["karyawan"] = person(r["nik_karyawan"], r["nama"])
 		},
 		drill: []string{"masa", "karyawan"}, group: "masa", label: "masa", order: []string{"masa", "karyawan"},
-		notes: []string{"Revisi terakhir per NIK per masa pajak. Masa Desember dan masa bulan keluar tidak dibuat bukti bulanan (masuk eBupot A1). Penghasilan bruto = bruto pajak (bila kosong: total penghasilan); PPh dipotong = PPh dipotong (bila kosong: nilai pajak).",
+		notes: []string{"Baris PPh aktif DOPIMS per karyawan per bulan proses. Baris A1 (masa terakhir: Desember, bulan keluar atau mutasi PT) tidak dibuat bukti bulanan (masuk eBupot A1). Baris TER yang kemudian dikoreksi A1 (PHK diproses terlambat) tetap tampil dengan tanda DIKOREKSI A1. Penghasilan bruto = bruto pajak (bila kosong: total penghasilan); PPh dipotong = PPh dipotong (bila kosong: nilai pajak).",
 			taxMasterNote},
 		empty: "Belum ada data PPh 21 pada periode ini.",
 	}
