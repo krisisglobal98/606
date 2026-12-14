@@ -17,7 +17,8 @@ import { dopimsReportService, type DopimsColumn, type DopimsReportInfo, type Dop
 import { formatDate, formatNumber } from '@/utils/format'
 import { cellText, columnHeader, defaultPeriod, flagTone, isFlagged, matchingPreset, presetPeriod, requestProblem, toCsv, type PeriodPreset } from './dopimsMeta'
 import { DrillTable } from './DrillTable'
-import { buildDaftarUpah, daftarUpahHtml, daftarUpahSheet, duPrintZoom, periodLabel, DU_TITLE, type DuHead } from './daftarUpahLayout'
+import { buildDaftarUpah, daftarUpahHtml, daftarUpahSheet, duPrintZoom, periodLabel, DU_PRINT_WIDTH, DU_TITLE, type DuHead } from './daftarUpahLayout'
+import { alokasiTkHtml, alokasiTkSheet, atPeriod, buildAlokasiTk, AT_PRINT_WIDTH, AT_TITLE } from './alokasiTkLayout'
 import { sheetXml, workbook } from '@/utils/xlsx'
 import s from './DopimsReportsPage.module.css'
 // The frame (report list, head, edge tabs, focus) is the one of Laporan Operasional: same classes, not a variant.
@@ -288,29 +289,39 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
   const r = run.result
   const [view, setView] = useState<'drill' | 'ringkasan' | 'detail' | 'cetak'>('drill')
   const frame = useRef<HTMLIFrameElement>(null)
-  // Daftar Upah also comes in the layout of the printed report users know (grouped heads, totals per afdeling and status).
+  // Reports that also come in the layout of the printed report users know: the document, its print width and its
+  // .xlsx (Daftar Upah: grouped heads, totals per afdeling and status; Alokasi TK: items × dates 1–31).
   const printable = useMemo(() => {
-    if (r?.report.id !== 'daftarupah' || !r.rows.length) return null
-    const head: DuHead = { unit: unitLabel, period: periodLabel(r.period.from, r.period.to), filters: [['Afdeling', afdelingLabel || 'All'], ['Status', 'All']], printedAt: new Date(run.at ?? 0) }
-    const lines = buildDaftarUpah(r.rows)
-    return { head, lines, html: daftarUpahHtml(lines, head) }
+    if (!r?.rows.length) return null
+    const xlsx = (name: string, sh: ReturnType<typeof daftarUpahSheet>, freezeCols: number) => () => workbook(name, sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols, page: sh.page }))
+    const code = unitLabel.split(' ')[0] || 'bu'
+    if (r.report.id === 'daftarupah') {
+      const head: DuHead = { unit: unitLabel, period: periodLabel(r.period.from, r.period.to), filters: [['Afdeling', afdelingLabel || 'All'], ['Status', 'All']], printedAt: new Date(run.at ?? 0) }
+      const lines = buildDaftarUpah(r.rows)
+      return { title: `${DU_TITLE} ${head.period}`, html: daftarUpahHtml(lines, head), width: DU_PRINT_WIDTH, xlsx: xlsx('Daftar Upah', daftarUpahSheet(lines, head), 4), file: `daftar_upah_${code}_${r.period.from}_${r.period.to}.xlsx` }
+    }
+    if (r.report.id === 'alokasitk') {
+      const first = r.rows[0]!
+      const head = { company: String(first._company || ''), location: String(first._location || code), month: r.period.from.slice(0, 7) }
+      const lines = buildAlokasiTk(r.rows)
+      return { title: `${AT_TITLE} ${atPeriod(head.month)}`, html: alokasiTkHtml(lines, head), width: AT_PRINT_WIDTH, xlsx: xlsx('Alokasi TK', alokasiTkSheet(lines, head), 2), file: `alokasi_tk_${code}_${head.month}.xlsx` }
+    }
+    return null
   }, [r, unitLabel, afdelingLabel, run.at])
-  // Prints the frame scaled to one A3 page wide (measured now: the width depends on the data).
+  // Prints the frame scaled to one page wide (measured now: the width depends on the data).
   const print = () => {
     const doc = frame.current?.contentDocument
     const table = doc?.querySelector('table')
     if (!doc || !table) return
     const style = doc.getElementById('fit') ?? doc.head.appendChild(Object.assign(doc.createElement('style'), { id: 'fit' }))
-    style.textContent = `@media print { body { zoom: ${duPrintZoom(table.scrollWidth)}; } }`
+    style.textContent = `@media print { body { zoom: ${duPrintZoom(table.scrollWidth, printable?.width)}; } }`
     frame.current?.contentWindow?.print()
   }
   const downloadXlsx = () => {
-    if (!printable || !r) return
-    const sh = daftarUpahSheet(printable.lines, printable.head)
-    const bytes = workbook('Daftar Upah', sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols: 4, page: sh.page }))
+    if (!printable) return
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-    a.download = `daftar_upah_${unitLabel.split(' ')[0] || 'bu'}_${r.period.from}_${r.period.to}.xlsx`
+    a.href = URL.createObjectURL(new Blob([printable.xlsx()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    a.download = printable.file
     a.click()
     URL.revokeObjectURL(a.href)
   }
@@ -423,7 +434,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
           </div>
 
           {shown === 'cetak' && printable ? (
-            <iframe ref={frame} className={s.printFrame} srcDoc={printable.html} title={`${DU_TITLE} ${printable.head.period}`} style={{ height: focus ? 'calc(100vh - 260px)' : '64vh' }} />
+            <iframe ref={frame} className={s.printFrame} srcDoc={printable.html} title={printable.title} style={{ height: focus ? 'calc(100vh - 260px)' : '64vh' }} />
           ) : shown === 'drill' ? (
             <DrillTable key={run.at} result={r} renderCell={cell} loadDetail={loadDetail} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />
           ) : shown === 'ringkasan' ? (

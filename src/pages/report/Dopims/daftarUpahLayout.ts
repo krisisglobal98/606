@@ -162,7 +162,7 @@ export const DU_TITLE = 'REPORT DAFTAR UPAH KARYAWAN'
 /** Printable width of A3 landscape in CSS px (420 mm less the 6 mm side margins, a little to spare). */
 export const DU_PRINT_WIDTH = 1530
 /** Print scale that fits a table of this screen width on one A3 page wide (never enlarged). */
-export const duPrintZoom = (tableWidth: number) => (tableWidth > DU_PRINT_WIDTH ? Math.floor((DU_PRINT_WIDTH / tableWidth) * 1000) / 1000 : 1)
+export const duPrintZoom = (tableWidth: number, pageWidth = DU_PRINT_WIDTH) => (tableWidth > pageWidth ? Math.floor((pageWidth / tableWidth) * 1000) / 1000 : 1)
 
 /** The whole report as one HTML document (screen preview and print: A3 landscape, heads repeated on every page). The
  * page that prints it sets the scale (duPrintZoom of the table's width): the sheet is much wider than the paper. */
