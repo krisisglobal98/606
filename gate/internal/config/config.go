@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,11 @@ type Config struct {
 	DBPrefix string
 	// HostMap moves single databases to another host:port (a replica, a test server), same account.
 	HostMap map[string]string
+	// CompanyDB pins the PT database per company id (a source whose databases are not DBPrefix+alias, e.g. the
+	// DOPIMS dev team's APIMS_SAM). When set, it is the whole list: a BU of any other company is not available.
+	CompanyDB map[int64]string
+	// ConnectTimeout: how long a new database connection may take (a remote source needs more than local).
+	ConnectTimeout time.Duration
 
 	PoolPerDB        int32
 	MaxConns         int
@@ -220,6 +226,21 @@ func Parse(get func(string) string, file string) (*Config, error) {
 		}
 	}
 
+	c.CompanyDB = map[int64]string{}
+	if m := str("DOD_GATE_COMPANY_DB", ""); m != "" {
+		for _, part := range strings.Split(m, ",") {
+			id, db, ok := strings.Cut(strings.TrimSpace(part), "=")
+			n, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64)
+			db = strings.TrimSpace(db)
+			if !ok || err != nil || n <= 0 || !dbNameRe.MatchString(db) {
+				bad("DOD_GATE_COMPANY_DB", "format: idPerusahaan=NAMA_DATABASE, dipisah koma")
+				continue
+			}
+			c.CompanyDB[n] = db
+		}
+	}
+	c.ConnectTimeout = dur("DOD_GATE_CONNECT_TIMEOUT", 5*time.Second, time.Second, time.Minute)
+
 	c.PoolPerDB = int32(num("DOD_GATE_POOL_PER_DB", 3, 1, 10))
 	c.MaxConns = num("DOD_GATE_MAX_CONNS", 60, 1, 400)
 	c.PoolIdle = dur("DOD_GATE_POOL_IDLE", 2*time.Minute, 10*time.Second, time.Hour)
@@ -259,6 +280,8 @@ func Parse(get func(string) string, file string) (*Config, error) {
 	}
 	return c, nil
 }
+
+var dbNameRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,63}$`)
 
 // HostFor is the server address of a database: the host map first, else the PT server.
 func (c *Config) HostFor(db string) string {

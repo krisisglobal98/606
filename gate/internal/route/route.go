@@ -201,7 +201,9 @@ type Router struct {
 	run      Runner
 	masterDB string
 	prefix   string
-	ttl      time.Duration
+	// pin: company id → PT database. When set it replaces prefix + alias, and other companies have no database.
+	pin map[int64]string
+	ttl time.Duration
 	// exists reports whether a PT database exists (pg_database on its server); nil: assume it does.
 	exists func(ctx context.Context, db string) (bool, error)
 
@@ -229,7 +231,7 @@ func (r *Router) Units(ctx context.Context, hasDB func(ctx context.Context, name
 	r.mu.Unlock()
 	var all []UnitInfo
 	err := r.run(ctx, r.masterDB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT b.id::text, b.code, b.name, COALESCE(c."companyAlias", '')
+		rows, err := tx.Query(ctx, `SELECT b.id::text, b.code, b.name, COALESCE(c."companyAlias", ''), b.company_id
 			FROM ms_businessunit b JOIN ms_company c ON c.id = b.company_id
 			WHERE b.is_deleted = false AND b.is_active AND c.is_deleted = false ORDER BY b.code`)
 		if err != nil {
@@ -238,10 +240,16 @@ func (r *Router) Units(ctx context.Context, hasDB func(ctx context.Context, name
 		for rows.Next() {
 			var u UnitInfo
 			var alias string
-			if err := rows.Scan(&u.ID, &u.Code, &u.Name, &alias); err != nil {
+			var company int64
+			if err := rows.Scan(&u.ID, &u.Code, &u.Name, &alias, &company); err != nil {
 				return err
 			}
-			if u.Database = DatabaseName(r.prefix, alias); u.Database != "" {
+			if len(r.pin) > 0 {
+				u.Database = r.pin[company]
+			} else {
+				u.Database = DatabaseName(r.prefix, alias)
+			}
+			if u.Database != "" {
 				all = append(all, u)
 			}
 		}
@@ -276,6 +284,12 @@ func (r *Router) Units(ctx context.Context, hasDB func(ctx context.Context, name
 
 func New(run Runner, masterDB, prefix string, ttl time.Duration, exists func(context.Context, string) (bool, error)) *Router {
 	return &Router{run: run, masterDB: masterDB, prefix: prefix, ttl: ttl, exists: exists, units: map[int64]*Unit{}}
+}
+
+// Pin routes the BUs of the given companies to fixed databases, and no other BU (a source with its own names).
+func (r *Router) Pin(companyDB map[int64]string) *Router {
+	r.pin = companyDB
+	return r
 }
 
 // Unit returns the BU with its database and master data (cached for ttl).
@@ -347,6 +361,11 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 		}
 		if err != nil {
 			return err
+		}
+		if len(r.pin) > 0 {
+			if _, ok := r.pin[u.CompanyID]; !ok {
+				return ErrNoDatabase // not in this source: stop before reading its master data
+			}
 		}
 		// Afdeling of the BU: every ms_businessunitdivision row (also inactive ones: old transactions keep their id).
 		rows, err := tx.Query(ctx, `SELECT bd.id, COALESCE(bd.division_id, 0), COALESCE(d.code, ''), COALESCE(d.name, '')
@@ -481,7 +500,9 @@ func (r *Router) load(ctx context.Context, id int64) (*Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	if alias != nil {
+	if len(r.pin) > 0 {
+		u.Database = r.pin[u.CompanyID]
+	} else if alias != nil {
 		u.Database = DatabaseName(r.prefix, *alias)
 	}
 	if u.Database == "" {

@@ -157,6 +157,8 @@ On the server: `D:\DODMinimal\config\gate.env`. In development you choose the fi
 | `DOD_GATE_MASTER_DB` | `dor_apims_master` | Name of the master database. |
 | `DOD_GATE_DB_HOST_MAP` | — | Puts one PT database on another server, e.g. `dor_apims_sam=10.0.0.5:5432`. |
 | `DOD_GATE_DB_PREFIX` | `dor_apims_` | Prefix of the PT database names. |
+| `DOD_GATE_COMPANY_DB` | — | Pins the PT database per company id, e.g. `1471093252672196608=APIMS_SAM`. When set, it replaces prefix + alias, and BUs of other companies are "tidak tersedia". Used by the DOPIMS Tim Dev gate. |
+| `DOD_GATE_CONNECT_TIMEOUT` | 5s | Time limit for opening a database connection (10s for a remote server). |
 | `DOD_GATE_POOL_PER_DB` | 3 (1–10) | Connections per PT database. |
 | `DOD_GATE_MAX_CONNS` | 60 | Connections for the whole gate. |
 | `DOD_GATE_POOL_IDLE` | 2m | How long an unused connection stays open. |
@@ -189,6 +191,31 @@ account (`dodgate_ro`) exists. To move to its own account, change only `DOD_GATE
 | `DOD_GATE_URL` | `http://127.0.0.1:8182`. Only a loopback address is accepted. If it is empty, the Laporan DOPIMS page shows "belum diaktifkan". |
 | `DOD_GATE_KEY` | The same key as in gate.env. |
 | `DOD_GATE_TIMEOUT_MS` | Default 45000. |
+| `DOD_GATE_TIMDEV_URL` | `http://127.0.0.1:8183`: the gate of the source DOPIMS Tim Dev. Empty = that source is not offered. Added by Deploy-DOD.ps1 when gate-timdev.env exists. |
+| `DOD_GATE_TIMDEV_KEY` | Its key; empty = `DOD_GATE_KEY`. |
+
+## Sumber data DOPIMS Tim Dev (owner decision, 14 Dec 2026)
+
+The Laporan DOPIMS page offers a second data source next to **Server DOD**: **DOPIMS Tim Dev**, the DOPIMS dev
+team's server (master `APIMS`, PT database `APIMS_SAM`, SAM BUs only).
+
+- **Separate gate.** A second gate, service **DODMIN-GATE-TIMDEV** on 127.0.0.1:8183, uses `<Root>\config\gate-timdev.env`.
+  - `deploy\windows\New-GateTimdevConfig.ps1` makes that file once, elevated. It reads the read-only accounts
+    from the DOPIMS team's file and prints no value.
+  - Routing is pinned by `DOD_GATE_COMPANY_DB`. Every other BU answers "tidak tersedia di sumber DOPIMS Tim Dev".
+- **Small load.** At most 4 connections, 30 s per query and a 10 s connect timeout, because this is the dev team's
+  working database.
+- **No SSL.** The server does not offer SSL, so `sslmode=prefer` is used: plain until the dev team enables TLS.
+  The owner accepted this.
+- **Same access rules.** Login, the menu `dopims` and BU/afdeling scope are DOD's, as for Server DOD. Only the
+  data source changes.
+- **Kept apart.** Each gate has its own cache. The query log uses `dod-gate-timdev` / `dopims-timdev:<report>`.
+- **Labelled.** Every Tim Dev result shows "Sumber: DOPIMS Tim Dev – Data uji – bukan angka resmi" on screen. The
+  same label is the first line of the CSV, the first row and footer of every Excel, and the top of every print.
+  File names end in `_DOPIMS-Tim-Dev_DATA-UJI`.
+- **Missing tables.** A report whose tables or columns the dev team has not migrated yet (or not yet granted)
+  answers "belum tersedia di sumber DOPIMS Tim Dev". The check is repeated on every run, so it switches on by
+  itself once the tables exist.
 
 ## Deploy
 

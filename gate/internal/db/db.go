@@ -78,7 +78,7 @@ func (p *Pools) get(ctx context.Context, db string) (*pgxpool.Pool, error) {
 	}
 	cc := pc.ConnConfig
 	cc.Host, cc.Port, cc.User, cc.Password, cc.Database = s.Host, uint16(s.Port), s.User, s.Password, db
-	cc.ConnectTimeout = 5 * time.Second
+	cc.ConnectTimeout = p.cfg.ConnectTimeout
 	cc.RuntimeParams = map[string]string{"application_name": "dod-gate", "default_transaction_read_only": "on"}
 	if err := tlsFor(&cc.Config, s.SSLMode); err != nil {
 		return nil, err

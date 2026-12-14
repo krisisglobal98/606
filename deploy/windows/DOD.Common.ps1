@@ -11,6 +11,10 @@ $script:DefaultApiPort = 8181
 # dod-gate (Laporan DOPIMS): own service, loopback port 8182 (docs/DOD_GATE.md).
 $script:GateServiceName = 'DODMIN-GATE'
 $script:GatePort = 8182
+# Second dod-gate for the source "DOPIMS Tim Dev" (the DOPIMS dev team's server, SAM only, test data): installed only
+# when <Root>\config\gate-timdev.env exists (made by New-GateTimdevConfig.ps1).
+$script:GateTimdevServiceName = 'DODMIN-GATE-TIMDEV'
+$script:GateTimdevPort = 8183
 # Ports opened to the public on this server. The public site (DODMIN 8100) must be inside it; the API listens on
 # 127.0.0.1 only.
 $script:PublicPortMin = 8088

@@ -132,6 +132,20 @@ else {
   & $gateExe config -env $gateCfg
   if ($LASTEXITCODE -ne 0) { Warn "Konfigurasi dod-gate ditolak (pesan di atas, $gateCfg); Laporan DOPIMS tidak aktif."; $gateOn = $false }
 }
+# Source "DOPIMS Tim Dev": its own gate when <Root>\config\gate-timdev.env exists (New-GateTimdevConfig.ps1).
+$timdevCfg = Join-Path $Root 'config\gate-timdev.env'
+$timdevOn = $gateOn -and (Test-Path $timdevCfg)
+if ($timdevOn) {
+  & $gateExe config -env $timdevCfg
+  if ($LASTEXITCODE -ne 0) { Warn "Konfigurasi dod-gate Tim Dev ditolak (pesan di atas, $timdevCfg); sumber DOPIMS Tim Dev tidak aktif."; $timdevOn = $false }
+  elseif (-not (Read-EnvFile $cfg)['DOD_GATE_TIMDEV_URL']) {
+    $raw = [IO.File]::ReadAllText($cfg)
+    $lead = if ($raw.Length -and -not $raw.EndsWith("`n")) { "`r`n" } else { '' }
+    [IO.File]::AppendAllText($cfg, $lead + '# dod-gate sumber DOPIMS Tim Dev, ditambahkan oleh Deploy-DOD.ps1' + "`r`n" + "DOD_GATE_TIMDEV_URL=http://127.0.0.1:$($script:GateTimdevPort)`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    $raw = $null
+    Ok 'dod.env dilengkapi: DOD_GATE_TIMDEV_URL.'
+  }
+}
 
 # ---- 3. Configuration check with the new release's code (parses dod.env exactly as the API will; nothing is written)
 Push-Location (Join-Path $rel 'server')
@@ -190,21 +204,21 @@ if (-not (Wait-Health -Port $port -Seconds 120)) {
 }
 Ok "DOD API sehat di 127.0.0.1:$port ($name)."
 
-# ---- 5b. dod-gate service (NSSM): <Root>\current\gate\dod-gate.exe serve -env <Root>\config\gate.env, loopback only.
-#          A gate that does not come up is reported and leaves the API running: only the DOPIMS reports are affected.
-if ($gateOn) {
-  $gs = $script:GateServiceName
+# ---- 5b. dod-gate services (NSSM): <Root>\current\gate\dod-gate.exe serve -env <config>, loopback only. The gate of
+#          Server DOD (gate.env) and, when configured, the gate of the source DOPIMS Tim Dev (gate-timdev.env). A gate
+#          that does not come up is reported and leaves the API running: only the DOPIMS reports are affected.
+function Install-GateService([string]$gs, [string]$gcfg, [int]$gport, [string]$display, [string]$logName) {
   if (-not (Get-Service -Name $gs -ErrorAction SilentlyContinue)) { Info "Memasang service $gs ..."; & $nssmExe install $gs (Join-Path $Root 'current\gate\dod-gate.exe') | Out-Null }
   else { Stop-Service -Name $gs -Force -ErrorAction SilentlyContinue; (Get-Service $gs).WaitForStatus('Stopped', '00:00:30') }
   $gateSettings = @(
     @('Application', (Join-Path $Root 'current\gate\dod-gate.exe')),
-    @('AppParameters', "serve -env $gateCfg"),
+    @('AppParameters', "serve -env $gcfg"),
     @('AppDirectory', (Join-Path $Root 'current\gate')),
-    @('DisplayName', 'DOD Minimal Gate (Laporan DOPIMS)'),
+    @('DisplayName', $display),
     @('Description', 'Pembaca database DOPIMS untuk Laporan DOPIMS di DOD Minimal (read-only, 127.0.0.1). Dikelola oleh deploy\windows\Deploy-DOD.ps1.'),
     @('Start', 'SERVICE_AUTO_START'),
-    @('AppStdout', (Join-Path $logs 'dodmin-gate.log')),
-    @('AppStderr', (Join-Path $logs 'dodmin-gate.err.log')),
+    @('AppStdout', (Join-Path $logs "$logName.log")),
+    @('AppStderr', (Join-Path $logs "$logName.err.log")),
     @('AppRotateFiles', '1'), @('AppRotateOnline', '1'), @('AppRotateBytes', '10485760'),
     @('AppStopMethodConsole', '15000'),
     @('AppExit', 'Default', 'Restart'), @('AppRestartDelay', '5000')
@@ -217,11 +231,13 @@ if ($gateOn) {
     Start-Service -Name $gs -ErrorAction SilentlyContinue
     $up = $false; $deadline = (Get-Date).AddSeconds(45)
     while (-not $up -and (Get-Date) -lt $deadline) {
-      try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$($script:GatePort)/health"; $up = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
+      try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri "http://127.0.0.1:$gport/health"; $up = $r.StatusCode -eq 200 } catch { Start-Sleep -Seconds 2 }
     }
-    if ($up) { Ok "dod-gate sehat di 127.0.0.1:$($script:GatePort)." } else { Warn "dod-gate tidak sehat dalam 45 detik; Laporan DOPIMS menjawab 'tidak tersedia'. Lihat $logs\dodmin-gate.err.log dan $gateCfg (docs/DOD_GATE.md)." }
+    if ($up) { Ok "$gs sehat di 127.0.0.1:$gport." } else { Warn "$gs tidak sehat dalam 45 detik; laporan dari sumber ini menjawab 'tidak tersedia'. Lihat $logs\$logName.err.log dan $gcfg (docs/DOD_GATE.md)." }
   }
 }
+if ($gateOn) { Install-GateService $script:GateServiceName $gateCfg $script:GatePort 'DOD Minimal Gate (Laporan DOPIMS)' 'dodmin-gate' }
+if ($timdevOn) { Install-GateService $script:GateTimdevServiceName $timdevCfg $script:GateTimdevPort 'DOD Minimal Gate - DOPIMS Tim Dev (data uji)' 'dodmin-gate-timdev' }
 
 # ---- 6. IIS (once with -ConfigureIis; later runs leave the sites as the administrator keeps them)
 Import-Module WebAdministration

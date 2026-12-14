@@ -22,6 +22,7 @@ import { matrixOptions, periodDates } from './dateMatrixModel'
 import { buildDaftarUpah, daftarUpahHtml, daftarUpahSheet, duPrintZoom, periodLabel, DU_PRINT_WIDTH, DU_TITLE, type DuHead } from './daftarUpahLayout'
 import { alokasiTkHtml, alokasiTkSheet, atPeriod, buildAlokasiTk, AT_PRINT_WIDTH, AT_TITLE } from './alokasiTkLayout'
 import { sheetXml, workbook } from '@/utils/xlsx'
+import { sourceCsv, sourceFile, sourceHtml, sourceNote, sourceSheet } from './dopimsSource'
 import s from './DopimsReportsPage.module.css'
 // The frame (report list, head, edge tabs, focus) is the one of Laporan Operasional: same classes, not a variant.
 import o from '../Operational/Operational.module.css'
@@ -53,7 +54,7 @@ function useStored(key: string, initial: string): [string, (v: string) => void] 
 }
 
 const sameInput = (a: DopimsRunInput | undefined, b: DopimsRunInput) =>
-  !!a && a.bu === b.bu && a.dateFrom === b.dateFrom && a.dateTo === b.dateTo && (a.afdeling ?? '') === (b.afdeling ?? '')
+  !!a && a.bu === b.bu && a.dateFrom === b.dateFrom && a.dateTo === b.dateTo && (a.afdeling ?? '') === (b.afdeling ?? '') && (a.source ?? 'dod') === (b.source ?? 'dod')
 
 const clock = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -63,8 +64,15 @@ const clock = (t: number) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-
  * with its BU and period, then the result. The chosen report, BU and collapsed panels are remembered in this browser.
  */
 export default function DopimsReportsPage() {
-  const reports = useResource((signal) => dopimsReportService.list(signal), 'dopims-reports')
-  const units = useResource((signal) => dopimsReportService.units(signal), 'dopims-units')
+  // Data source (owner decision 14 Dec 2026): Server DOD, or DOPIMS Tim Dev (the dev team's server, test data) when
+  // this server offers it. Everything below (reports, BUs, results) is read from the chosen source only.
+  const sources = useResource((signal) => dopimsReportService.sources(signal), 'dopims-sources')
+  const [savedSource, setSavedSource] = useStored('dod.dopims.source', 'dod')
+  const sourceList = useMemo(() => sources.data?.sources ?? [], [sources.data])
+  const source = sourceList.some((x) => x.id === savedSource) ? savedSource : 'dod'
+  const sourceInfo = sourceList.find((x) => x.id === source)
+  const reports = useResource((signal) => dopimsReportService.list(source, signal), `dopims-reports-${source}`)
+  const units = useResource((signal) => dopimsReportService.units(source, signal), `dopims-units-${source}`)
   const [reportId, setReportId] = useStored('dod.dopims.report', '')
   const [savedBu, setSavedBu] = useStored('dod.dopims.bu', '')
   const [sideHidden, setSideHidden] = useStored('dod.dopims.side', '0')
@@ -87,7 +95,7 @@ export default function DopimsReportsPage() {
   const unitList = useMemo(() => units.data?.units ?? [], [units.data])
   // A remembered BU counts only while it is still in the user's scope.
   const bu = unitList.some((u) => u.id === savedBu) ? savedBu : ''
-  const afdelingList = useResource((signal) => (bu ? dopimsReportService.afdeling(bu, signal) : Promise.resolve({ afdeling: [] })), `dopims-afd-${bu}`)
+  const afdelingList = useResource((signal) => (bu ? dopimsReportService.afdeling(bu, source, signal) : Promise.resolve({ afdeling: [] })), `dopims-afd-${source}-${bu}`)
 
   const list = useMemo(() => reports.data?.reports ?? [], [reports.data])
   const report = list.find((r) => r.id === reportId) ?? list[0]
@@ -103,7 +111,7 @@ export default function DopimsReportsPage() {
   const unitOptions = useMemo(() => unitList.map((u) => ({ value: u.id, label: `${u.code} · ${u.name}${u.partial ? ` (${tr('sebagian afdeling')})` : ''}` })), [unitList])
   const problem = report ? requestProblem(bu, period.dateFrom, period.dateTo, report.maxDays) : null
   const preset = matchingPreset(period.dateFrom, period.dateTo)
-  const input: DopimsRunInput = { bu, dateFrom: period.dateFrom, dateTo: period.dateTo, pageSize: PAGE, ...(afdeling ? { afdeling } : {}) }
+  const input: DopimsRunInput = { bu, dateFrom: period.dateFrom, dateTo: period.dateTo, pageSize: PAGE, ...(afdeling ? { afdeling } : {}), ...(source !== 'dod' ? { source } : {}) }
   // The result on screen no longer matches the filter: said next to the button, not hidden.
   const stale = run.status === 'done' && !sameInput(run.input, input)
 
@@ -126,10 +134,10 @@ export default function DopimsReportsPage() {
   const download = () => {
     const r = run.result
     if (!r) return
-    const blob = new Blob(['﻿' + toCsv(r.columns, r.rows, r.export)], { type: 'text/csv;charset=utf-8' })
+    const blob = new Blob(['﻿' + sourceCsv(toCsv(r.columns, r.rows, r.export), r.source)], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `${r.report.id}_${unitOf(run.input?.bu)?.code ?? run.input?.bu}_${r.period.from}_${r.period.to}.csv`
+    a.download = sourceFile(`${r.report.id}_${unitOf(run.input?.bu)?.code ?? run.input?.bu}_${r.period.from}_${r.period.to}.csv`, r.source)
     a.click()
     URL.revokeObjectURL(a.href)
   }
@@ -228,6 +236,14 @@ export default function DopimsReportsPage() {
               </div>
             </div>
             <form className={s.filters} onSubmit={show}>
+              {sourceList.length > 1 && (
+                <SelectField
+                  label={tr('Sumber data')}
+                  value={source}
+                  options={sourceList.map((x) => ({ value: x.id, label: x.official ? x.label : `${x.label} (${tr('data uji')})` }))}
+                  onChange={(v) => { setSavedSource(v); setAfdeling(''); setRun({ status: 'idle' }) }}
+                />
+              )}
               <SearchableSelect label={tr('BU')} value={bu} options={unitOptions} onChange={(v) => { setSavedBu(v); setAfdeling('') }} placeholder={tr('Pilih BU')} searchPlaceholder={tr('Cari kode atau nama BU')} />
               <SelectField
                 label={tr('Afdeling')}
@@ -242,6 +258,12 @@ export default function DopimsReportsPage() {
                 {tr('Tampilkan')}
               </Button>
             </form>
+            {sourceNote(sourceInfo) && (
+              <div className="callout callout--warning" role="note">
+                <Info size={16} aria-hidden />
+                <p>{tr('Sumber {0}: data uji milik tim dev DOPIMS, hanya BU SAM, bisa berubah atau di-reset sewaktu-waktu. Bukan angka resmi.', sourceInfo!.label)}</p>
+              </div>
+            )}
             <div className={s.filterFoot}>
               <Segmented<PeriodPreset | ''>
                 size="sm"
@@ -295,18 +317,21 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
   // .xlsx (Daftar Upah: grouped heads, totals per afdeling and status; Alokasi TK: items × dates 1–31).
   const printable = useMemo(() => {
     if (!r?.rows.length) return null
-    const xlsx = (name: string, sh: ReturnType<typeof daftarUpahSheet>, freezeCols: number) => () => workbook(name, sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols, page: sh.page }))
+    const xlsx = (name: string, raw: ReturnType<typeof daftarUpahSheet>, freezeCols: number) => () => {
+      const sh = sourceSheet(raw, r.source)
+      return workbook(name, sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols, page: sh.page }))
+    }
     const code = unitLabel.split(' ')[0] || 'bu'
     if (r.report.id === 'daftarupah') {
       const head: DuHead = { unit: unitLabel, period: periodLabel(r.period.from, r.period.to), filters: [['Afdeling', afdelingLabel || 'All'], ['Status', 'All']], printedAt: new Date(run.at ?? 0) }
       const lines = buildDaftarUpah(r.rows)
-      return { title: `${DU_TITLE} ${head.period}`, html: daftarUpahHtml(lines, head), width: DU_PRINT_WIDTH, xlsx: xlsx('Daftar Upah', daftarUpahSheet(lines, head), 4), file: `daftar_upah_${code}_${r.period.from}_${r.period.to}.xlsx` }
+      return { title: `${DU_TITLE} ${head.period}`, html: sourceHtml(daftarUpahHtml(lines, head), r.source), width: DU_PRINT_WIDTH, xlsx: xlsx('Daftar Upah', daftarUpahSheet(lines, head), 4), file: sourceFile(`daftar_upah_${code}_${r.period.from}_${r.period.to}.xlsx`, r.source) }
     }
     if (r.report.id === 'alokasitk') {
       const first = r.rows[0]!
       const head = { company: String(first._company || ''), location: String(first._location || code), month: r.period.from.slice(0, 7) }
       const lines = buildAlokasiTk(r.rows)
-      return { title: `${AT_TITLE} ${atPeriod(head.month)}`, html: alokasiTkHtml(lines, head), width: AT_PRINT_WIDTH, xlsx: xlsx('Alokasi TK', alokasiTkSheet(lines, head), 2), file: `alokasi_tk_${code}_${head.month}.xlsx` }
+      return { title: `${AT_TITLE} ${atPeriod(head.month)}`, html: sourceHtml(alokasiTkHtml(lines, head), r.source), width: AT_PRINT_WIDTH, xlsx: xlsx('Alokasi TK', alokasiTkSheet(lines, head), 2), file: sourceFile(`alokasi_tk_${code}_${head.month}.xlsx`, r.source) }
     }
     return null
   }, [r, unitLabel, afdelingLabel, run.at])
@@ -391,7 +416,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
   return (
     <Card
       title={named ? r.report.name : tr('Hasil')}
-      subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', run.at ? clock(run.at) : '–', formatNumber(r.meta.durationMs))}`}
+      subtitle={`${r.source && !r.source.official ? `${r.source.label} · ` : ''}${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', run.at ? clock(run.at) : '–', formatNumber(r.meta.durationMs))}`}
       actions={
         <>
           {printable && <Button size="sm" icon={<Download size={14} />} onClick={downloadXlsx}>{tr('Unduh Excel')}</Button>}
@@ -407,6 +432,12 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
         <EmptyState title={tr('Tidak ada data pada periode ini')} message={tr('Coba periode lain atau pilih semua afdeling.')} />
       ) : (
         <>
+          {sourceNote(r.source) && (
+            <div className="callout callout--warning" role="note">
+              <Info size={16} aria-hidden />
+              <p><strong>{sourceNote(r.source)}</strong></p>
+            </div>
+          )}
           <section className={s.metrics} aria-label={tr('Angka total')}>
             {!r.summary?.length && <Metric label={tr('Baris')} value={formatNumber(r.page.totalRows)} />}
             {kpis.map((c) => <Metric key={c.id} label={c.label} value={cellText(c, r.total[c.id])} unit={c.unit} />)}

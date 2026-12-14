@@ -1,5 +1,6 @@
 import { requestJson } from '@/services/api/apiClient'
 import { tr } from '@/i18n'
+import type { DopimsSource } from '@/pages/report/Dopims/dopimsSource'
 
 /** Laporan DOPIMS: reports read live from DOPIMS by dod-gate, through the DOD API (/api/dopims-reports). */
 export interface DopimsReportInfo {
@@ -61,6 +62,8 @@ export interface DopimsResult {
   page: { page: number; pageSize: number; totalRows: number }
   period: { from: string; to: string }
   meta: { database: string; durationMs: number; cached: boolean }
+  /** Where the data was read (Server DOD or DOPIMS Tim Dev). */
+  source?: DopimsSource
 }
 
 export interface DopimsRunInput {
@@ -74,12 +77,17 @@ export interface DopimsRunInput {
   detail?: boolean
   /** Which rows under a group row. */
   detailKey?: string
+  /** Data source; absent = Server DOD. */
+  source?: string
 }
 
+const q = (source: string) => (source && source !== 'dod' ? `?source=${encodeURIComponent(source)}` : '')
+
 export const dopimsReportService = {
-  list: (signal?: AbortSignal) => requestJson<{ reports: DopimsReportInfo[] }>('/dopims-reports', { signal }),
-  units: (signal?: AbortSignal) => requestJson<{ units: DopimsUnit[] }>('/dopims-reports/units', { signal }),
-  afdeling: (bu: string, signal?: AbortSignal) => requestJson<{ afdeling: DopimsAfdeling[] }>(`/dopims-reports/units/${encodeURIComponent(bu)}/afdeling`, { signal }),
+  sources: (signal?: AbortSignal) => requestJson<{ sources: DopimsSource[] }>('/dopims-reports/sources', { signal }),
+  list: (source: string, signal?: AbortSignal) => requestJson<{ reports: DopimsReportInfo[] }>(`/dopims-reports${q(source)}`, { signal }),
+  units: (source: string, signal?: AbortSignal) => requestJson<{ units: DopimsUnit[] }>(`/dopims-reports/units${q(source)}`, { signal }),
+  afdeling: (bu: string, source: string, signal?: AbortSignal) => requestJson<{ afdeling: DopimsAfdeling[] }>(`/dopims-reports/units/${encodeURIComponent(bu)}/afdeling${q(source)}`, { signal }),
   run: (id: string, body: DopimsRunInput, signal?: AbortSignal) =>
     requestJson<DopimsResult>(`/dopims-reports/${encodeURIComponent(id)}/run`, { method: 'POST', body, signal, loadingLabel: tr('Membaca data DOPIMS…') }),
 }

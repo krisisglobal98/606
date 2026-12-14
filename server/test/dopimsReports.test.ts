@@ -104,7 +104,7 @@ describe('Laporan DOPIMS (DOD API side)', () => {
   test('run: the key, the user and an afdeling-level scope go to dod-gate; the query is logged', async () => {
     const s = service(scoped(grant(['1'], { level: 'DIVISION', division: { id: '902', code: '02', name: '' } })))
     const r = await s.s.run(user, 'panen-harian', body)
-    assert.deepEqual(r, { rows: [], page: { totalRows: 7 } })
+    assert.deepEqual(r, { rows: [], page: { totalRows: 7 }, source: { id: 'dod', label: 'Server DOD', official: true, note: null } })
     assert.equal(s.g.calls[0]!.url, 'http://127.0.0.1:8182/reports/panen-harian/run')
     assert.equal(s.g.calls[0]!.key, KEY)
     assert.deepEqual(s.g.calls[0]!.body, { ...body, user: 'budi', divisions: ['902'] })
@@ -142,5 +142,50 @@ describe('Laporan DOPIMS (DOD API side)', () => {
     for (const bad of [{ ...body, bu: 'SAM-1' }, { ...body, bu: '1,2' }, { ...body, dateFrom: '1/11/2026' }, { ...body, sql: 'x' }, { ...body, pageSize: 99999 }]) {
       assert.equal(RunSchema.safeParse(bad).success, false, JSON.stringify(bad))
     }
+  })
+})
+
+describe('Laporan DOPIMS: source DOPIMS Tim Dev', () => {
+  const tcfg = loadConfig({ NODE_ENV: 'test', DOD_GATE_URL: 'http://127.0.0.1:8182', DOD_GATE_KEY: KEY, DOD_GATE_TIMDEV_URL: 'http://127.0.0.1:8183' })
+  const mk = (c = tcfg, g = gate()) => {
+    const metrics: QueryMetric[] = []
+    const s = new DopimsReportService(c, { scopeFor: async () => scoped(grant(['1'])), denied: () => {}, record: (m) => metrics.push(m) }, log, g.f)
+    return { s, g, metrics }
+  }
+
+  test('configuration: off by default; loopback only; key defaults to DOD_GATE_KEY', () => {
+    assert.equal(cfg.gateTimdev, null)
+    assert.deepEqual(tcfg.gateTimdev, { url: 'http://127.0.0.1:8183', key: KEY, timeoutMs: 45_000 })
+    assert.throws(() => loadConfig({ NODE_ENV: 'test', DOD_GATE_URL: 'http://127.0.0.1:8182', DOD_GATE_KEY: KEY, DOD_GATE_TIMDEV_URL: 'http://10.0.0.5:8183' }), ConfigError)
+    assert.equal(RunSchema.safeParse({ ...body, source: 'lain' }).success, false)
+    assert.deepEqual(requiredMenus('GET', '/api/dopims-reports/sources'), [['dopims']])
+  })
+
+  test('sources: Tim Dev listed only when configured, labelled as test data', () => {
+    assert.deepEqual(mk(cfg).s.sources().sources.map((x) => x.id), ['dod'])
+    const list = mk().s.sources().sources
+    assert.deepEqual(list.map((x) => [x.id, x.official]), [['dod', true], ['timdev', false]])
+    assert.equal(list[1]!.note, 'Data uji – bukan angka resmi')
+  })
+
+  test('requests go to the gate of the chosen source; result and query log carry the source; DOD scope still applies', async () => {
+    const t = mk()
+    await t.s.units(user, 'timdev')
+    const r = (await t.s.run(user, 'panen-harian', RunSchema.parse({ ...body, source: 'timdev' }))) as { source: { id: string } }
+    assert.equal(r.source.id, 'timdev')
+    assert.ok(t.g.calls.every((c) => c.url.startsWith('http://127.0.0.1:8183/')))
+    assert.equal((t.g.calls[1]!.body as Record<string, unknown>).source, undefined) // not passed to the gate
+    assert.deepEqual([t.metrics[0]!.connectionId, t.metrics[0]!.datasetId], ['dod-gate-timdev', 'dopims-timdev:panen-harian'])
+    await t.s.run(user, 'panen-harian', RunSchema.parse(body))
+    assert.ok(t.g.calls[2]!.url.startsWith('http://127.0.0.1:8182/'))
+    assert.equal(await code(t.s.run(user, 'panen-harian', RunSchema.parse({ ...body, bu: '2', source: 'timdev' }))), '403 OUT_OF_SCOPE')
+  })
+
+  test('Tim Dev not configured, BU outside it, report not yet there: clear messages', async () => {
+    assert.equal(await code(mk(cfg).s.reports('timdev')), '503 SOURCE_DISABLED')
+    const g = gate((path) => (path.endsWith('/run') ? { status: 409, body: { error: { code: 'BU_UNAVAILABLE', message: 'x' } } } : { status: 409, body: { error: { code: 'REPORT_DISABLED', message: 'tabel X tidak ada' } } }))
+    const t = mk(tcfg, g)
+    await assert.rejects(t.s.run(user, 'panen-harian', RunSchema.parse({ ...body, source: 'timdev' })), /tidak tersedia di sumber DOPIMS Tim Dev/)
+    await assert.rejects(t.s.units(user, 'timdev'), /belum tersedia di sumber DOPIMS Tim Dev: tabel X tidak ada/)
   })
 })

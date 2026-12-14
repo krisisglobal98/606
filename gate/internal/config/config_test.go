@@ -84,6 +84,9 @@ func TestRefusals(t *testing.T) {
 		"max days out of range": {"DOD_GATE_MAX_DAYS": "1000"},
 		"pusingan out of range": {"DOD_GATE_PUSINGAN_DAYS": "0"},
 		"pusingan per BU bad":   {"DOD_GATE_PUSINGAN_DAYS_BU": "SAM-1=x"},
+		"company db bad id":     {"DOD_GATE_COMPANY_DB": "SAM=APIMS_SAM"},
+		"company db bad name":   {"DOD_GATE_COMPANY_DB": "1=APIMS SAM"},
+		"connect timeout":       {"DOD_GATE_CONNECT_TIMEOUT": "0s"},
 	} {
 		if _, err := Parse(env(with(extra)), "x"); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -95,5 +98,16 @@ func TestErrorsNeverShowThePassword(t *testing.T) {
 	_, err := Parse(env(with(map[string]string{"DOD_GATE_PG_PASSWORD": "s3cr3t-value", "DOD_GATE_KEY": "x"})), "x")
 	if err == nil || strings.Contains(err.Error(), "s3cr3t-value") {
 		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestCompanyDB(t *testing.T) {
+	c, err := Parse(env(base), "x")
+	if err != nil || len(c.CompanyDB) != 0 || c.ConnectTimeout != 5*time.Second {
+		t.Fatalf("default: %v %v %v", err, c.CompanyDB, c.ConnectTimeout)
+	}
+	c, err = Parse(env(with(map[string]string{"DOD_GATE_COMPANY_DB": "1471093252672196608=APIMS_SAM, 7=APIMS_X", "DOD_GATE_CONNECT_TIMEOUT": "10s"})), "x")
+	if err != nil || c.CompanyDB[1471093252672196608] != "APIMS_SAM" || c.CompanyDB[7] != "APIMS_X" || len(c.CompanyDB) != 2 || c.ConnectTimeout != 10*time.Second {
+		t.Fatalf("set: %v %v %v", err, c.CompanyDB, c.ConnectTimeout)
 	}
 }

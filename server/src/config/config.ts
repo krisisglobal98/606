@@ -124,6 +124,8 @@ export interface Config {
   } | null
   /** dod-gate, the reader of DOPIMS transaction databases (docs/DOD_GATE.md); null = Laporan DOPIMS off. */
   gate: { url: string; key: string; timeoutMs: number } | null
+  /** Second dod-gate for the source "DOPIMS Tim Dev" (the DOPIMS dev team's server, test data); null = only Server DOD. */
+  gateTimdev: { url: string; key: string; timeoutMs: number } | null
 }
 
 /** An http(s) URL without user name or password; null when it is not one. */
@@ -132,11 +134,11 @@ function httpUrl(raw: string): URL | null {
   return u && (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password ? u : null
 }
 
-function gateConfig(b: { DOD_GATE_URL: string; DOD_GATE_KEY: string; DOD_GATE_TIMEOUT_MS: number }): Config['gate'] {
+function gateConfig(b: { DOD_GATE_URL: string; DOD_GATE_KEY: string; DOD_GATE_TIMEOUT_MS: number }, name = 'DOD_GATE_URL', example = 'http://127.0.0.1:8182'): Config['gate'] {
   if (!b.DOD_GATE_URL) return null
   const u = httpUrl(b.DOD_GATE_URL)
   if (!u || u.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) || u.pathname !== '/' || u.search || u.hash) {
-    throw new ConfigError('DOD_GATE_URL harus alamat dod-gate di server ini tanpa path, mis. http://127.0.0.1:8182.')
+    throw new ConfigError(`${name} harus alamat dod-gate di server ini tanpa path, mis. ${example}.`)
   }
   if (b.DOD_GATE_KEY.length < 32) throw new ConfigError('DOD_GATE_KEY minimal 32 karakter acak, sama dengan DOD_GATE_KEY di konfigurasi dod-gate.')
   return { url: u.origin, key: b.DOD_GATE_KEY, timeoutMs: b.DOD_GATE_TIMEOUT_MS }
@@ -276,6 +278,10 @@ const Base = z.object({
   DOD_GATE_KEY: z.string().default(''),
   /** Longer than dod-gate's statement timeout (30 s), so its own timeout message reaches the user. */
   DOD_GATE_TIMEOUT_MS: int(45_000, 1_000, 300_000),
+  /** dod-gate of the source "DOPIMS Tim Dev", e.g. http://127.0.0.1:8183; empty = that source is off. */
+  DOD_GATE_TIMDEV_URL: str(''),
+  /** Its key; empty = the same as DOD_GATE_KEY. */
+  DOD_GATE_TIMDEV_KEY: z.string().default(''),
 })
 
 const optInt = (min = 0, max = Number.MAX_SAFE_INTEGER) => z.coerce.number().int().min(min).max(max).optional()
@@ -457,6 +463,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     production: (b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB) ? { database: b.DOD_PRODUCTION_DB || b.DOD_GIS_PRODUCTION_DB } : null,
     ssoPims: ssoPimsConfig(b),
     gate: gateConfig(b),
+    gateTimdev: gateConfig({ DOD_GATE_URL: b.DOD_GATE_TIMDEV_URL, DOD_GATE_KEY: b.DOD_GATE_TIMDEV_KEY || b.DOD_GATE_KEY, DOD_GATE_TIMEOUT_MS: b.DOD_GATE_TIMEOUT_MS }, 'DOD_GATE_TIMDEV_URL', 'http://127.0.0.1:8183'),
   }
 }
 

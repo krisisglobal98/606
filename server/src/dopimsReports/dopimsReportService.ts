@@ -7,6 +7,11 @@
  * one BU per request. A BU-wide grant gives the whole BU; an afdeling-level grant gives those afdeling only (sent to
  * dod-gate as `divisions`). Rayon- and ownership-level grants cannot be applied to these transactions yet, so they
  * give nothing here (fail-closed) and the message says so.
+ *
+ * Two sources (owner decision 14 Dec 2026): "Server DOD" (the gate of the DOPIMS copy on this server, every BU) and
+ * "DOPIMS Tim Dev" (a second gate reading the DOPIMS dev team's server: SAM BUs only, test data, never official
+ * figures). Login and BU scope are DOD's for both; only the data source changes. Results, query log and downloads
+ * are kept apart per source, and every Tim Dev result carries its label.
  */
 import { z } from 'zod'
 import type { Config } from '../config/config.ts'
@@ -15,6 +20,13 @@ import { profileFilter, type AccessScope, type ProfileFilter } from '../dataAcce
 import { AppError } from '../http/errors.ts'
 import type { Logger } from '../log/logger.ts'
 import type { QueryMetric } from '../log/queryLog.ts'
+
+export const SOURCES = {
+  dod: { id: 'dod', label: 'Server DOD', official: true, note: null },
+  timdev: { id: 'timdev', label: 'DOPIMS Tim Dev', official: false, note: 'Data uji – bukan angka resmi' },
+} as const
+export type SourceId = keyof typeof SOURCES
+export const SourceSchema = z.enum(['dod', 'timdev']).default('dod')
 
 export type GateFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<{ status: number; json(): Promise<unknown> }>
 
@@ -30,6 +42,7 @@ export const RunSchema = z
     detail: z.boolean().optional(),
     /** Which rows under a group row (e.g. lengkap: the complete workers of a day). */
     detailKey: z.string().regex(/^[a-z0-9-]{0,40}$/).optional(),
+    source: SourceSchema.optional(),
   })
   .strict()
 
@@ -58,25 +71,34 @@ export function buAccess(f: ProfileFilter | null, bu: string): BuAccess | null {
 }
 
 export class DopimsReportService {
-  private readonly cfg: Config['gate']
+  private readonly gates: Record<SourceId, Config['gate']>
   private readonly deps: Deps
   private readonly log: Logger
   private readonly fetch: GateFetch
 
-  constructor(config: Pick<Config, 'gate'>, deps: Deps, log: Logger, fetchImpl: GateFetch = fetch as unknown as GateFetch) {
-    this.cfg = config.gate
+  constructor(config: Pick<Config, 'gate'> & Partial<Pick<Config, 'gateTimdev'>>, deps: Deps, log: Logger, fetchImpl: GateFetch = fetch as unknown as GateFetch) {
+    this.gates = { dod: config.gate, timdev: config.gateTimdev ?? null }
     this.deps = deps
     this.log = log
     this.fetch = fetchImpl
   }
 
   get enabled() {
-    return !!this.cfg
+    return !!this.gates.dod
   }
 
-  private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-    const cfg = this.cfg
-    if (!cfg) throw new AppError(503, 'GATE_DISABLED', 'Laporan DOPIMS belum diaktifkan di server DOD. Hubungi admin DOD.')
+  /** The sources this server offers (Server DOD first). */
+  sources() {
+    return { sources: (Object.keys(SOURCES) as SourceId[]).filter((k) => this.gates[k]).map((k) => SOURCES[k]) }
+  }
+
+  private async call<T>(source: SourceId, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    const cfg = this.gates[source]
+    if (!cfg) {
+      if (source === 'dod') throw new AppError(503, 'GATE_DISABLED', 'Laporan DOPIMS belum diaktifkan di server DOD. Hubungi admin DOD.')
+      throw new AppError(503, 'SOURCE_DISABLED', `Sumber ${SOURCES[source].label} belum diaktifkan di server DOD. Pilih Server DOD atau hubungi admin DOD.`)
+    }
+    const label = SOURCES[source].label
     let res: Awaited<ReturnType<GateFetch>>
     try {
       res = await this.fetch(cfg.url + path, {
@@ -87,18 +109,22 @@ export class DopimsReportService {
       })
     } catch (e) {
       const name = (e as { name?: string }).name
-      this.log.warn({ path, err: name }, 'dod-gate unreachable')
+      this.log.warn({ path, source, err: name }, 'dod-gate unreachable')
       if (name === 'TimeoutError') throw new AppError(504, 'REPORT_TIMEOUT', 'Laporan terlalu lama diproses. Persingkat periode atau pilih satu afdeling.')
-      throw new AppError(503, 'GATE_UNAVAILABLE', 'Layanan Laporan DOPIMS sedang tidak berjalan. Coba beberapa saat lagi atau hubungi admin DOD.')
+      throw new AppError(503, 'GATE_UNAVAILABLE', source === 'dod' ? 'Layanan Laporan DOPIMS sedang tidak berjalan. Coba beberapa saat lagi atau hubungi admin DOD.' : `Sumber ${label} sedang tidak bisa dihubungi. Coba beberapa saat lagi atau pilih Server DOD.`)
     }
     const json = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null
     if (res.status >= 200 && res.status < 300 && json) return json as T
     if (res.status === 401) {
-      this.log.error('dod-gate refused the key: DOD_GATE_KEY differs between DOD API and dod-gate')
+      this.log.error({ source }, 'dod-gate refused the key: the key differs between DOD API and dod-gate')
       throw new AppError(503, 'GATE_UNAVAILABLE', 'Layanan Laporan DOPIMS belum terhubung dengan benar. Hubungi admin DOD.')
     }
     const code = json?.error?.code ?? 'GATE_ERROR'
-    const message = json?.error?.message ?? 'Laporan DOPIMS tidak dapat dibuat saat ini.'
+    let message = json?.error?.message ?? 'Laporan DOPIMS tidak dapat dibuat saat ini.'
+    if (source !== 'dod') {
+      if (code === 'BU_UNAVAILABLE') message = `BU ini tidak tersedia di sumber ${label}.`
+      else if (code === 'REPORT_DISABLED') message = `Laporan ini belum tersedia di sumber ${label}: ${message}`
+    }
     throw new AppError(res.status >= 400 && res.status < 600 ? res.status : 502, code, message)
   }
 
@@ -127,14 +153,14 @@ export class DopimsReportService {
     )
   }
 
-  async reports() {
-    return this.call<{ reports: unknown[] }>('GET', '/reports')
+  async reports(source: SourceId = 'dod') {
+    return this.call<{ reports: unknown[] }>(source, 'GET', '/reports')
   }
 
   /** BUs the user may choose: those with a DOPIMS database, inside their scope. */
-  async units(u: User): Promise<{ units: UnitOption[] }> {
+  async units(u: User, source: SourceId = 'dod'): Promise<{ units: UnitOption[] }> {
     const f = await this.filterOf(u, 'dopims:units')
-    const all = (await this.call<{ units: { id: string; code: string; name: string }[] }>('GET', '/units')).units
+    const all = (await this.call<{ units: { id: string; code: string; name: string }[] }>(source, 'GET', '/units')).units
     const units: UnitOption[] = []
     for (const x of all) {
       const a = buAccess(f, x.id)
@@ -144,23 +170,23 @@ export class DopimsReportService {
   }
 
   /** Afdeling of a BU the user may choose (all of them, or those of an afdeling-level scope). */
-  async afdeling(u: User, bu: string) {
+  async afdeling(u: User, bu: string, source: SourceId = 'dod') {
     if (!/^\d{1,20}$/.test(bu)) throw new AppError(400, 'BU_REQUIRED', 'Pilih satu BU.')
     const a = await this.access(u, bu, `dopims:bu:${bu}`)
-    const r = await this.call<{ bu: unknown; afdeling: { id: string; divisionId: string; code: string; name: string }[] }>('GET', `/units/${bu}/afdeling`)
+    const r = await this.call<{ bu: unknown; afdeling: { id: string; divisionId: string; code: string; name: string }[] }>(source, 'GET', `/units/${bu}/afdeling`)
     return { bu: r.bu, afdeling: a.divisions ? r.afdeling.filter((d) => a.divisions!.includes(d.divisionId)) : r.afdeling }
   }
 
-  async run(u: User, reportId: string, input: z.infer<typeof RunSchema>) {
+  async run(u: User, reportId: string, { source = 'dod', ...input }: z.infer<typeof RunSchema>) {
     if (!/^[a-z0-9-]{1,64}$/.test(reportId)) throw new AppError(404, 'REPORT_NOT_FOUND', 'Laporan tidak dikenal.')
     const a = await this.access(u, input.bu, `dopims:${reportId}:${input.bu}`)
     const started = new Date()
     const metric = (status: QueryMetric['status'], rows: number | null, errorCode: string | null) =>
-      this.deps.record({ started, durationMs: Date.now() - started.getTime(), connectionId: 'dod-gate', datasetId: `dopims:${reportId}`, userId: u.id, kind: 'dopims.report', status, rows, errorCode })
+      this.deps.record({ started, durationMs: Date.now() - started.getTime(), connectionId: source === 'dod' ? 'dod-gate' : `dod-gate-${source}`, datasetId: source === 'dod' ? `dopims:${reportId}` : `dopims-${source}:${reportId}`, userId: u.id, kind: 'dopims.report', status, rows, errorCode })
     try {
-      const r = await this.call<{ page?: { totalRows?: number } }>('POST', `/reports/${reportId}/run`, { ...input, user: u.username, ...(a.divisions ? { divisions: a.divisions } : {}) })
+      const r = await this.call<{ page?: { totalRows?: number } }>(source, 'POST', `/reports/${reportId}/run`, { ...input, user: u.username, ...(a.divisions ? { divisions: a.divisions } : {}) })
       metric('ok', r.page?.totalRows ?? null, null)
-      return r
+      return { ...r, source: SOURCES[source] }
     } catch (e) {
       metric('error', null, e instanceof AppError ? e.code : 'ERROR')
       throw e

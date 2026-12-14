@@ -7,6 +7,7 @@ import { formatNumber } from '@/utils/format'
 import { sheetXml, workbook } from '@/utils/xlsx'
 import { buildMatrix, dayHead, matrixSheet, type MatrixOptions } from './dateMatrixModel'
 import { columnHeader } from './dopimsMeta'
+import { sourceFile, sourceSheet } from './dopimsSource'
 import s from './DopimsReportsPage.module.css'
 import { tr } from '@/i18n'
 
@@ -24,11 +25,11 @@ export function DateMatrix({ result, options, dates, unitCode, maxHeight }: { re
   const show = (v: number | string | null) => (v == null ? '' : typeof v === 'number' ? formatNumber(v, dec) : v)
 
   const download = () => {
-    const sh = matrixSheet(m, `${result.report.name} · ${unitCode} · ${result.period.from} – ${result.period.to}`, line, measure)
-    const bytes = workbook('Matriks', sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols: 1, page: { landscape: true, paperSize: 9, fitWidth: true } }))
+    const sh = sourceSheet({ ...matrixSheet(m, `${result.report.name} · ${unitCode} · ${result.period.from} – ${result.period.to}`, line, measure), page: { landscape: true, paperSize: 9, fitWidth: true } }, result.source)
+    const bytes = workbook('Matriks', sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols: 1, page: sh.page }))
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-    a.download = `${result.report.id}_matriks_${unitCode || 'bu'}_${result.period.from}_${result.period.to}.xlsx`
+    a.download = sourceFile(`${result.report.id}_matriks_${unitCode || 'bu'}_${result.period.from}_${result.period.to}.xlsx`, result.source)
     a.click()
     URL.revokeObjectURL(a.href)
   }

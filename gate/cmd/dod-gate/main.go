@@ -82,7 +82,7 @@ func newRouter(cfg *config.Config, pools *db.Pools) *route.Router {
 		})
 		return ok, err
 	}
-	return route.New(pools.ReadOnly, cfg.MasterDB, cfg.DBPrefix, 10*time.Minute, exists)
+	return route.New(pools.ReadOnly, cfg.MasterDB, cfg.DBPrefix, 10*time.Minute, exists).Pin(cfg.CompanyDB)
 }
 
 // units adds the database existence check to the router's BU list.
