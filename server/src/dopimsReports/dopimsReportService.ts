@@ -121,10 +121,9 @@ export class DopimsReportService {
     }
     const code = json?.error?.code ?? 'GATE_ERROR'
     let message = json?.error?.message ?? 'Laporan DOPIMS tidak dapat dibuat saat ini.'
-    if (source !== 'dod') {
-      if (code === 'BU_UNAVAILABLE') message = `BU ini tidak tersedia di sumber ${label}.`
-      else if (code === 'REPORT_DISABLED') message = `Laporan ini belum tersedia di sumber ${label}: ${message}`
-    }
+    if (source !== 'dod' && code === 'BU_UNAVAILABLE') message = `BU ini tidak tersedia di sumber ${label}.`
+    // Which tables are missing is for the admin (gate log), not for the user (owner, 14 Dec 2026: no technical text).
+    if (code === 'REPORT_DISABLED') message = `Laporan ini belum tersedia di sumber ${label}.`
     throw new AppError(res.status >= 400 && res.status < 600 ? res.status : 502, code, message)
   }
 

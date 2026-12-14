@@ -1438,6 +1438,7 @@ export const en: Record<string, string> = {
   "Laporan dibaca langsung dari DOPIMS saat Anda menekan Tampilkan.": "The report is read live from DOPIMS when you press Show.",
   "Membaca data DOPIMS…": "Reading DOPIMS data…",
   "Laporan tidak dapat dibuat": "The report could not be made",
+  "Laporan belum tersedia": "Report not available yet",
   "{0} baris": "{0} rows",
   "dari cache": "from cache",
   "{0} ms": "{0} ms",

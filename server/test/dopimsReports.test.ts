@@ -186,6 +186,6 @@ describe('Laporan DOPIMS: source DOPIMS Tim Dev', () => {
     const g = gate((path) => (path.endsWith('/run') ? { status: 409, body: { error: { code: 'BU_UNAVAILABLE', message: 'x' } } } : { status: 409, body: { error: { code: 'REPORT_DISABLED', message: 'tabel X tidak ada' } } }))
     const t = mk(tcfg, g)
     await assert.rejects(t.s.run(user, 'panen-harian', RunSchema.parse({ ...body, source: 'timdev' })), /tidak tersedia di sumber DOPIMS Tim Dev/)
-    await assert.rejects(t.s.units(user, 'timdev'), /belum tersedia di sumber DOPIMS Tim Dev: tabel X tidak ada/)
+    await assert.rejects(t.s.units(user, 'timdev'), /: Laporan ini belum tersedia di sumber DOPIMS Tim Dev\.$/)
   })
 })

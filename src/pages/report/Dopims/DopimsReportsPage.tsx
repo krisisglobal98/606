@@ -121,7 +121,7 @@ export default function DopimsReportsPage() {
     try {
       setRun({ status: 'done', result: await dopimsReportService.run(report.id, input), input, at: Date.now() })
     } catch (err) {
-      setRun({ status: 'error', error: err instanceof ApiError || err instanceof Error ? err.message : tr('Terjadi kesalahan.'), input })
+      setRun({ status: 'error', error: err instanceof ApiError || err instanceof Error ? err.message : tr('Terjadi kesalahan.'), code: err instanceof ApiError ? err.code : undefined, input })
     }
   }
   const choose = (id: string) => {
@@ -284,6 +284,8 @@ interface RunState {
   status: 'idle' | 'loading' | 'done' | 'error'
   result?: DopimsResult
   error?: string
+  /** API error code, e.g. REPORT_DISABLED (the report is not available in the chosen source: not an error). */
+  code?: string
   input?: DopimsRunInput
   /** When the result arrived (browser clock). */
   at?: number
@@ -385,6 +387,7 @@ function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, o
       </Card>
     )
   if (run.status === 'loading') return <Card><LoadingState label={tr('Membaca data DOPIMS…')} height={240} /></Card>
+  if (run.status === 'error' && (run.code === 'REPORT_DISABLED' || run.code === 'BU_UNAVAILABLE')) return <Card><EmptyState title={tr('Laporan belum tersedia')} message={run.error ?? ''} /></Card>
   if (run.status === 'error' || !r || !summary) return <Card><ErrorState title={tr('Laporan tidak dapat dibuat')} message={run.error ?? ''} /></Card>
 
   const rows = onlyFlagged ? allRows.filter(isFlagged) : allRows
