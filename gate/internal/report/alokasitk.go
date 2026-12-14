@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5"
@@ -24,7 +25,8 @@ import (
 //     the gang: trx_attendance.gangheader_id → ms_gang_header.jobgroup_id → ms_jobgroup), Kerani.
 //  3. Alokasi tenaga kerja: Keuangan.tr_costallocation, sourcetype 'EM' (the stored BKM labour allocation), Σ qty
 //     (HK) per date: targettype FF = Aktivitas Blok, any other = Aktivitas Non Blok. The wage rate is never read.
-//  4. Jumlah TK aktif (DOD definition, no stored DOPIMS figure): the latest ms_employee_workinfo per employee (by id),
+//  4. Jumlah TK aktif (DOD definition, no stored DOPIMS figure): the latest ms_employee_workinfo per employee valid in
+//     the month (in the order of the DOPIMS payroll employee list: valid_from, updated/created, id),
 //     of this BU, join_date ≤ date and (no termination_date or termination_date ≥ date), per ms_employee_status code.
 //  5. Varian (DOD definitions, approved by the owner): Absensi vs Jumlah TK = total attendance rows − active TK; HD vs
 //     Alokasi = HD − (Total Supervisi + Total Alokasi); % Teralokasi = (Total Supervisi + Total Alokasi) ÷ HD.
@@ -235,19 +237,23 @@ GROUP BY 1, 2`, u.ID, from, to)
 		d.allocErr = sourceNote("alokasi HK BKM (Keuangan.tr_costallocation)", err)
 	}
 
-	// 4. Active workers per date (master).
+	// 4. Active workers per date (master): the latest workinfo valid in the month, in the order of the DOPIMS payroll
+	// employee list (EmployeeWorkInfoRepository.QueryActive), then join/termination per date.
+	monthStart := time.Date(p.From.Year(), p.From.Month(), 1, 0, 0, 0, 0, time.UTC)
+	monthEnd := monthStart.AddDate(0, 1, -1)
 	err = u.Master(ctx, func(m pgx.Tx) error {
 		q, err := m.Query(ctx, `WITH w AS (
   SELECT DISTINCT ON (x.employee_id) x.businessunit_id, x.join_date, x.termination_date, x.employee_status_id
   FROM ms_employee_workinfo x
   WHERE x.is_deleted = false AND x.employee_id IN (SELECT employee_id FROM ms_employee_workinfo WHERE businessunit_id = $1::bigint)
-  ORDER BY x.employee_id, x.id DESC
+    AND (x.valid_from IS NULL OR x.valid_from <= $5::date) AND (x.valid_to IS NULL OR x.valid_to >= $4::date)
+  ORDER BY x.employee_id, x.valid_from DESC NULLS LAST, COALESCE(x.updated_at, x.created_at) DESC, x.id DESC
 )
 SELECT extract(day FROM g.d)::int, COALESCE(s.code, ''), count(*)
 FROM w CROSS JOIN generate_series($2::date, $3::date - 1, interval '1 day') AS g(d)
 LEFT JOIN ms_employee_status s ON s.id = w.employee_status_id
 WHERE w.businessunit_id = $1::bigint AND w.join_date <= g.d AND (w.termination_date IS NULL OR w.termination_date >= g.d)
-GROUP BY 1, 2`, u.ID, from, to)
+GROUP BY 1, 2`, u.ID, from, to, monthStart.Format("2006-01-02"), monthEnd.Format("2006-01-02"))
 		if err != nil {
 			return err
 		}
