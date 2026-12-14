@@ -28,8 +28,17 @@ function stylesXml() {
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${MAX_DEC + 1}">${fmts}</numFmts><fonts count="2"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="10"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EEF4"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB0BCC8"/></left><right style="thin"><color rgb="FFB0BCC8"/></right><top style="thin"><color rgb="FFB0BCC8"/></top><bottom style="thin"><color rgb="FFB0BCC8"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${3 + 2 * (MAX_DEC + 1)}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="1" fillId="0" borderId="0" applyFont="1"/>${num(false)}${num(true)}</cellXfs></styleSheet>`
 }
 
+/** Print setup of a sheet: landscape on paper (Excel paper size id, e.g. 8 = A3, 9 = A4), fitted to one page wide, footer
+ * "Page n of m" (Excel fields &P / &N). */
+export interface XPage {
+  landscape?: boolean
+  paperSize?: number
+  fitWidth?: boolean
+  footer?: string
+}
+
 /** Sheet XML of a grid of cells (null = covered by a merge or empty). */
-export function sheetXml(rows: XCell[][], opts: { widths?: number[]; freezeRows?: number; freezeCols?: number } = {}): string {
+export function sheetXml(rows: XCell[][], opts: { widths?: number[]; freezeRows?: number; freezeCols?: number; page?: XPage } = {}): string {
   const merges: string[] = []
   const body = rows
     .map((row, r) => {
@@ -51,8 +60,14 @@ export function sheetXml(rows: XCell[][], opts: { widths?: number[]; freezeRows?
   const fc = opts.freezeCols ?? 0
   const pane = fr || fc ? `<sheetViews><sheetView workbookViewId="0"><pane${fc ? ` xSplit="${fc}"` : ''}${fr ? ` ySplit="${fr}"` : ''} topLeftCell="${colName(fc)}${fr + 1}" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>` : ''
   const cols = opts.widths?.length ? `<cols>${opts.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(6, Math.min(60, w))}" customWidth="1"/>`).join('')}</cols>` : ''
+  const pg = opts.page
+  // Schema order: sheetPr, sheetViews, cols, sheetData, mergeCells, pageMargins, pageSetup, headerFooter.
+  const sheetPr = pg?.fitWidth ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : ''
+  const setup = pg
+    ? `<pageMargins left="0.25" right="0.25" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup${pg.paperSize ? ` paperSize="${pg.paperSize}"` : ''}${pg.landscape ? ' orientation="landscape"' : ''}${pg.fitWidth ? ' fitToWidth="1" fitToHeight="0"' : ''}/>${pg.footer ? `<headerFooter><oddFooter>${esc(pg.footer)}</oddFooter></headerFooter>` : ''}`
+    : ''
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${pane}${cols}<sheetData>${body}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}</worksheet>`
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${sheetPr}${pane}${cols}<sheetData>${body}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}${setup}</worksheet>`
 }
 
 /* ---------------- ZIP (stored) ---------------- */

@@ -99,3 +99,12 @@
   white-space: nowrap;
 }
 
+
+/* Daftar Upah in its printed layout: the document is its own page (print from the frame). */
+.printFrame {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}

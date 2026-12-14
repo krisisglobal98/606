@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Download, FileBarChart, FileText, Folder, Info, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Play, SlidersHorizontal } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, Download, FileBarChart, FileText, Folder, Info, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, Play, Printer, SlidersHorizontal } from 'lucide-react'
 import { Button } from '@/components/common/Button'
 import { Card } from '@/components/common/Card'
 import { EdgeTab } from '@/components/common/EdgeTab'
@@ -17,6 +17,8 @@ import { dopimsReportService, type DopimsColumn, type DopimsReportInfo, type Dop
 import { formatDate, formatNumber } from '@/utils/format'
 import { cellText, columnHeader, defaultPeriod, flagTone, isFlagged, matchingPreset, presetPeriod, requestProblem, toCsv, type PeriodPreset } from './dopimsMeta'
 import { DrillTable } from './DrillTable'
+import { buildDaftarUpah, daftarUpahHtml, daftarUpahSheet, duPrintZoom, periodLabel, DU_TITLE, type DuHead } from './daftarUpahLayout'
+import { sheetXml, workbook } from '@/utils/xlsx'
 import s from './DopimsReportsPage.module.css'
 // The frame (report list, head, edge tabs, focus) is the one of Laporan Operasional: same classes, not a variant.
 import o from '../Operational/Operational.module.css'
@@ -146,6 +148,7 @@ export default function DopimsReportsPage() {
   const side = sideHidden === '1'
   const head = headHidden === '1'
   const unit = unitOf(run.input?.bu)
+  const runAfd = (afdelingList.data?.afdeling ?? []).find((a) => a.id === run.input?.afdeling)
   const isOpen = (m: string) => !!q.trim() || !!opened[m]
   // Filter tab: opens the report head (BU and period) and puts the cursor in the BU field.
   const openFilter = () => {
@@ -253,7 +256,7 @@ export default function DopimsReportsPage() {
           </Card>
         )}
 
-        <ResultCard run={run} onDownload={download} named={head || focus} focus={focus} onToggleFocus={() => setFocus((f) => !f)} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} />
+        <ResultCard run={run} onDownload={download} named={head || focus} focus={focus} onToggleFocus={() => setFocus((f) => !f)} unitLabel={unit ? `${unit.code} · ${unit.name}` : ''} afdelingLabel={run.input?.afdeling ? (runAfd?.name || runAfd?.code || run.input.afdeling) : ''} />
       </div>
     </div>
   )
@@ -281,9 +284,36 @@ function cell(c: DopimsColumn, row: DopimsRow) {
 }
 
 /** named: the report head is collapsed, so the result carries the report's name. */
-function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }: { run: RunState; onDownload: () => void; unitLabel: string; named: boolean; focus: boolean; onToggleFocus: () => void }) {
+function ResultCard({ run, onDownload, unitLabel, afdelingLabel, named, focus, onToggleFocus }: { run: RunState; onDownload: () => void; unitLabel: string; afdelingLabel: string; named: boolean; focus: boolean; onToggleFocus: () => void }) {
   const r = run.result
-  const [view, setView] = useState<'drill' | 'ringkasan' | 'detail'>('drill')
+  const [view, setView] = useState<'drill' | 'ringkasan' | 'detail' | 'cetak'>('drill')
+  const frame = useRef<HTMLIFrameElement>(null)
+  // Daftar Upah also comes in the layout of the printed report users know (grouped heads, totals per afdeling and status).
+  const printable = useMemo(() => {
+    if (r?.report.id !== 'daftarupah' || !r.rows.length) return null
+    const head: DuHead = { unit: unitLabel, period: periodLabel(r.period.from, r.period.to), filters: [['Afdeling', afdelingLabel || 'All'], ['Status', 'All']], printedAt: new Date(run.at ?? 0) }
+    const lines = buildDaftarUpah(r.rows)
+    return { head, lines, html: daftarUpahHtml(lines, head) }
+  }, [r, unitLabel, afdelingLabel, run.at])
+  // Prints the frame scaled to one A3 page wide (measured now: the width depends on the data).
+  const print = () => {
+    const doc = frame.current?.contentDocument
+    const table = doc?.querySelector('table')
+    if (!doc || !table) return
+    const style = doc.getElementById('fit') ?? doc.head.appendChild(Object.assign(doc.createElement('style'), { id: 'fit' }))
+    style.textContent = `@media print { body { zoom: ${duPrintZoom(table.scrollWidth)}; } }`
+    frame.current?.contentWindow?.print()
+  }
+  const downloadXlsx = () => {
+    if (!printable || !r) return
+    const sh = daftarUpahSheet(printable.lines, printable.head)
+    const bytes = workbook('Daftar Upah', sheetXml(sh.rows, { widths: sh.widths, freezeRows: sh.headRows, freezeCols: 4, page: sh.page }))
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    a.download = `daftar_upah_${unitLabel.split(' ')[0] || 'bu'}_${r.period.from}_${r.period.to}.xlsx`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
   const [onlyFlagged, setOnlyFlagged] = useState(false)
   const columns = useMemo<Column<DopimsRow & { _i: number }>[]>(
     () =>
@@ -336,13 +366,15 @@ function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }:
   const summaryTitle = r.groupLabel ? tr('Ringkasan per {0}', r.groupLabel.toLowerCase()) : tr('Ringkasan per afdeling')
   const hasDrill = (r.drill?.length ?? 0) > 1
   // The first available view when the chosen one does not apply to this report.
-  const shown = view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
+  const shown = view === 'cetak' && !printable ? 'detail' : view === 'drill' && !hasDrill ? (hasGroups ? 'ringkasan' : 'detail') : view === 'ringkasan' && !hasGroups ? 'detail' : view
   return (
     <Card
       title={named ? r.report.name : tr('Hasil')}
       subtitle={`${unitLabel} · ${formatDate(r.period.from)} – ${formatDate(r.period.to)} · ${r.meta.cached ? tr('dari cache, dibaca kurang dari satu menit sebelumnya') : tr('dibaca langsung pukul {0} ({1} ms)', run.at ? clock(run.at) : '–', formatNumber(r.meta.durationMs))}`}
       actions={
         <>
+          {printable && <Button size="sm" icon={<Download size={14} />} onClick={downloadXlsx}>{tr('Unduh Excel')}</Button>}
+          {printable && shown === 'cetak' && <Button size="sm" icon={<Printer size={14} />} onClick={print}>{tr('Cetak')}</Button>}
           <Button size="sm" icon={<Download size={14} />} onClick={onDownload} disabled={!allRows.length}>{tr('Unduh CSV')}</Button>
           <Button size="sm" icon={focus ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />} onClick={onToggleFocus} aria-pressed={focus} title={focus ? tr('Keluar dari Fokus Tabel (Esc)') : tr('Tabel memenuhi workspace')}>
             {focus ? tr('Keluar Fokus') : tr('Fokus Tabel')}
@@ -378,6 +410,7 @@ function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }:
                 ...(hasDrill ? [{ value: 'drill' as const, label: tr('Drilldown') }] : []),
                 ...(hasGroups ? [{ value: 'ringkasan' as const, label: summaryTitle }] : []),
                 { value: 'detail' as const, label: tr('Detail ({0} baris)', formatNumber(allRows.length)) },
+                ...(printable ? [{ value: 'cetak' as const, label: tr('Format Cetak') }] : []),
               ]}
               onChange={setView}
             />
@@ -389,7 +422,9 @@ function ResultCard({ run, onDownload, unitLabel, named, focus, onToggleFocus }:
             )}
           </div>
 
-          {shown === 'drill' ? (
+          {shown === 'cetak' && printable ? (
+            <iframe ref={frame} className={s.printFrame} srcDoc={printable.html} title={`${DU_TITLE} ${printable.head.period}`} style={{ height: focus ? 'calc(100vh - 260px)' : '64vh' }} />
+          ) : shown === 'drill' ? (
             <DrillTable key={run.at} result={r} renderCell={cell} loadDetail={loadDetail} maxHeight={focus ? 'calc(100vh - 260px)' : '64vh'} />
           ) : shown === 'ringkasan' ? (
             <div className="dtable-wrap">
