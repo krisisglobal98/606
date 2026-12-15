@@ -91,19 +91,19 @@ Setahun 2026 (86 BU, ±5,3 juta baris) juga sama sampai sen:
 | Bahan | 3.218.058.723.710,00 |
 | Alat | 8.759.179.484,05 |
 
-## 3. Pertanyaan bisnis yang perlu dijawab (pemilik BRD)
+## 3. Pertanyaan bisnis dan keputusannya
 
-Sementara pertanyaan ini belum dijawab, view memakai pilihan di kolom "Sementara". Mengubahnya cukup dengan mengubah satu baris di view.
+Pemilik sistem memutuskan Q1, Q5 dan Q7 pada 16 Des 2026: pilihan di kolom "Sementara" ditetapkan. Q2, Q3, Q4 dan Q6 dijawab oleh fakta sumber dari Tim ETL; pilihan sementara sudah sesuai dengan sumber.
 
-| No | Pertanyaan | Sementara |
+| No | Pertanyaan | Keputusan / pilihan |
 |---|---|---|
-| Q1 | "Uraian = Deskripsi Jobcode" dan "Detil = Deskripsi Detail Jobcode": apakah Uraian = kelompok biaya (seperti Panen) atau nama aktivitas? | Uraian = kelompok biaya; nama aktivitas tampil sebagai level "Nama Aktivitas" |
+| Q1 | "Uraian = Deskripsi Jobcode" dan "Detil = Deskripsi Detail Jobcode": apakah Uraian = kelompok biaya (seperti Panen) atau nama aktivitas? | **Diputuskan:** Uraian = kelompok biaya; nama aktivitas tampil sebagai level "Nama Aktivitas" |
 | Q2 | Satuan dan Qty untuk Premi | kosong (sumber hanya punya Rp), kecuali .311 (HA) |
 | Q3 | Satuan Rental: Unit, KM, HM, atau KG? | UNIT (`rental_unit`) |
 | Q4 | Satuan Lain-lain | kosong (sumber tidak punya satuan) |
-| Q5 | Kontrak: Qty dalam HA saja, atau juga HK dan "hasil lainnya"? | HA |
+| Q5 | Kontrak: Qty dalam HA saja, atau juga HK dan "hasil lainnya"? | **Diputuskan:** HA saja. Kontrak yang tidak dibayar per HA (±80% rupiah 2026) tampil dengan Qty kosong; Rp/Ha dan Rp/Kg tetap dari luas blok dan TBS |
 | Q6 | Premi Progresif ada di .307 dan di .314. Kalau keduanya terisi, apakah nilainya sama (dihitung dua kali)? Saat ini .314 = 0 | keduanya diambil |
-| Q7 | Aktivitas pemupukan (1008xxx, 1013xxx) ikut masuk tabel `upkeep`. Apakah boleh ikut di LMTO Pemeliharaan? | ikut, sama dengan 15 laporan lain |
+| Q7 | Aktivitas pemupukan (1008xxx, 1013xxx) ikut masuk tabel `upkeep`. Apakah boleh ikut di LMTO Pemeliharaan? | **Diputuskan:** ikut, sama dengan 15 laporan lain |
 
 ## 4. Yang dikerjakan DOD setelah view tersedia (tanpa perubahan kode)
 
