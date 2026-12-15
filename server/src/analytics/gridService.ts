@@ -17,7 +17,7 @@ import { dialectOf } from '../dw/sql.ts'
 import { AppError, badRequest } from '../http/errors.ts'
 import { TIME_DIMENSIONS } from '../datasets/semantic.ts'
 import type { RowScope } from '../dataAccess/guard.ts'
-import { AnalyticsQuerySchema, fieldFilters, valueLabel } from './analyticsService.ts'
+import { AnalyticsQuerySchema, assertPeriod, fieldFilters, valueLabel } from './analyticsService.ts'
 import { ResultCache, scopeKey, stableKey } from './resultCache.ts'
 import { dimCol, levelOf, SqlBuilder, type DateWindow } from './sqlBuilder.ts'
 
@@ -123,7 +123,7 @@ export class GridService {
     if (req.path && req.path.length !== L)
       throw badRequest('INVALID_PATH', `Path parent tidak sesuai level: untuk depth ${L} isi path dengan ${L} nilai, satu per level di atasnya, persis seperti rows[].path dari respons sebelumnya (${L ? `mis. path [${q.dimensions.slice(0, L).map((x) => `"<nilai ${x}>"`).join(', ')}]` : 'depth 0: path null'}).`)
     if (req.path?.some((v) => v == null)) throw badRequest('NULL_PATH', 'Baris bernilai kosong tidak dapat dibuka lebih dalam.')
-    if (q.filter.dateFrom > q.filter.dateTo) throw badRequest('INVALID_PERIOD', 'Tanggal mulai harus sebelum tanggal akhir.')
+    assertPeriod(q.filter)
 
     const filters: { dim: string; values?: string[]; like?: string }[] = []
     for (const [dim, values] of Object.entries(q.scope)) if (values.length) filters.push({ dim, values })

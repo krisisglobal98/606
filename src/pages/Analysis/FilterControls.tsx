@@ -5,6 +5,7 @@ import { SearchableSelect } from '@/components/forms/SearchableSelect'
 import type { DataScope, Dataset, Filter } from '@/types/contracts'
 import { useFieldValues } from './useFieldValues'
 import { activeFields, filterText, isActiveFilter, type FieldFilterValue } from './fieldFilter'
+import { PERIOD_MAX_DATE, PERIOD_MIN_DATE, periodError } from './period'
 import s from './Analysis.module.css'
 import { tr } from '@/i18n'
 
@@ -25,22 +26,22 @@ interface Props {
 /**
  * The controls of the filter modal (Analisis and saved reports; the modal has its own title and buttons): the period,
  * the value lists, the single-value filters in titled sections, and a summary of what is applied. Every list opens as
- * a searchable dropdown with a fixed, scrolling height. Invalid date ranges are flagged, not applied.
+ * a searchable dropdown with a fixed, scrolling height. Dates go to the draft as typed; a period that is not valid is
+ * flagged here and the modal does not apply it (periodError).
  */
 export function FilterControls({ dataset, filter, scope, onDates, onReportDate, onField, onClearScope, scopeFields = [], onToggleScope }: Props) {
   const dateId = useId()
   const reportId = useId()
-  const [draft, setDraft] = useState({ from: filter.dateFrom, to: filter.dateTo })
-  const invalid = !draft.from || !draft.to || draft.from > draft.to
+  const errorId = useId()
+  const error = periodError(filter)
+  const invalid = error?.field === 'period'
   // Dropdown values are those of the period chosen here (a valid one), so they match what the report will show.
-  const period = filter.dateFrom && filter.dateTo && filter.dateFrom <= filter.dateTo ? { from: filter.dateFrom, to: filter.dateTo } : null
+  const period = !invalid ? { from: filter.dateFrom, to: filter.dateTo } : null
+  const minDate = dataset.coverage?.from ?? PERIOD_MIN_DATE
+  const maxDate = dataset.coverage?.to ?? PERIOD_MAX_DATE
   const labelOf = (k: string) => dataset.fields.find((f) => f.id === k)?.label ?? k
 
-  const setDate = (k: 'from' | 'to', v: string) => {
-    const next = { ...draft, [k]: v }
-    setDraft(next)
-    if (next.from && next.to && next.from <= next.to) onDates(next.from, next.to)
-  }
+  const setDate = (k: 'from' | 'to', v: string) => (k === 'from' ? onDates(v, filter.dateTo) : onDates(filter.dateFrom, v))
   const activeScope = Object.keys(scope).filter((k) => scope[k]?.length)
   const active = activeFields(filter.fields)
   const count = activeScope.length + active.length
@@ -71,9 +72,9 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
             <CalendarRange size={13} aria-hidden /> {tr('Periode')}
           </span>
           <div className={s.dateRow}>
-            <input type="date" className="input" value={draft.from} min={dataset.coverage?.from} max={dataset.coverage?.to} onChange={(e) => setDate('from', e.target.value)} aria-label={tr('Tanggal mulai')} aria-invalid={invalid} />
+            <input type="date" className="input" value={filter.dateFrom} min={minDate} max={maxDate} onChange={(e) => setDate('from', e.target.value)} aria-label={tr('Tanggal mulai')} aria-invalid={invalid} aria-errormessage={invalid ? errorId : undefined} />
             <span aria-hidden className={s.dateSep}>–</span>
-            <input type="date" className="input" value={draft.to} min={dataset.coverage?.from} max={dataset.coverage?.to} onChange={(e) => setDate('to', e.target.value)} aria-label={tr('Tanggal akhir')} aria-invalid={invalid} />
+            <input type="date" className="input" value={filter.dateTo} min={minDate} max={maxDate} onChange={(e) => setDate('to', e.target.value)} aria-label={tr('Tanggal akhir')} aria-invalid={invalid} aria-errormessage={invalid ? errorId : undefined} />
           </div>
         </div>
         {onReportDate && (
@@ -82,7 +83,7 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
               <CalendarCheck size={13} aria-hidden /> {tr('Tanggal laporan')}
             </span>
             <div className={s.dateRow}>
-              <input type="date" className="input" value={filter.reportDate ?? ''} min={dataset.coverage?.from} max={dataset.coverage?.to} onChange={(e) => onReportDate(e.target.value || null)} aria-label={tr('Tanggal laporan')} aria-describedby={`${reportId}-hint`} />
+              <input type="date" className="input" value={filter.reportDate ?? ''} min={invalid ? minDate : filter.dateFrom} max={invalid ? maxDate : filter.dateTo} onChange={(e) => onReportDate(e.target.value || null)} aria-label={tr('Tanggal laporan')} aria-describedby={`${reportId}-hint`} aria-invalid={error?.field === 'reportDate'} aria-errormessage={error?.field === 'reportDate' ? errorId : undefined} />
               {filter.reportDate && (
                 <button type="button" className="btn btn--sm btn--ghost" onClick={() => onReportDate(null)}>
                   {tr('Otomatis')}
@@ -98,9 +99,9 @@ export function FilterControls({ dataset, filter, scope, onDates, onReportDate, 
       {lists.length > 0 && section(tr('Batasan data'), tr('boleh pilih beberapa nilai'), lists)}
       {singles.length > 0 && section(tr('Filter nilai'), tr('satu nilai per field'), singles)}
 
-      {invalid && (
-        <span className="field-error" role="alert">
-          {tr('Tanggal mulai harus sebelum tanggal akhir. Filter tanggal sebelumnya masih dipakai.')}
+      {error && (
+        <span id={errorId} className="field-error" role="alert">
+          {error.message} {tr('Perbaiki dulu agar filter dapat diterapkan.')}
         </span>
       )}
 

@@ -14,7 +14,7 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { AnalyticsQuerySchema } from '../analytics/analyticsService.ts'
+import { AnalyticsQuerySchema, assertPeriod } from '../analytics/analyticsService.ts'
 import { GridRequestSchema, GridService } from '../analytics/gridService.ts'
 import { CategoryInputSchema, CategoryPatchSchema } from '../categories/categoryService.ts'
 import { CreateDatasetSchema, UpdateDatasetSchema, type DatasetRecord } from '../datasets/datasetService.ts'
@@ -293,7 +293,7 @@ export function registerRoutes(app: FastifyInstance, k: Container) {
     const { from, to } = req.query
     if (!!from !== !!to) throw new AppError(400, 'INVALID_PERIOD', 'Isi tanggal mulai dan tanggal akhir bersama-sama.')
     const period = from && to ? { from: IsoDate.parse(from), to: IsoDate.parse(to) } : null
-    if (period && period.from > period.to) throw new AppError(400, 'INVALID_PERIOD', 'Tanggal mulai harus sebelum tanggal akhir.')
+    if (period) assertPeriod({ dateFrom: period.from, dateTo: period.to })
     return k.analytics.values(req.params.id, req.query.field, req.query.q?.trim().slice(0, 50) || null, req.abort, u, period)
   })
 

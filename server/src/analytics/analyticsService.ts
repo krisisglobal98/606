@@ -30,6 +30,22 @@ const ISO = z
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
   }, 'tanggal tidak valid')
 
+/** Years a period may use. Outside them the source refuses the date (year 0001, a window past 9999) with a database
+ * error, so the request is refused here with a plain message instead. */
+export const PERIOD_MIN_YEAR = 1900
+export const PERIOD_MAX_YEAR = 2100
+const yearOk = (iso: string) => {
+  const y = Number(iso.slice(0, 4))
+  return y >= PERIOD_MIN_YEAR && y <= PERIOD_MAX_YEAR
+}
+
+/** The period of a query: start not after end, and every date (report date included) within the allowed years. */
+export function assertPeriod(f: { dateFrom: string; dateTo: string; reportDate?: string | null }) {
+  if (![f.dateFrom, f.dateTo, f.reportDate].every((d) => !d || yearOk(d)))
+    throw badRequest('INVALID_PERIOD', `Tahun pada periode harus antara ${PERIOD_MIN_YEAR} dan ${PERIOD_MAX_YEAR}.`)
+  if (f.dateFrom > f.dateTo) throw badRequest('INVALID_PERIOD', 'Tanggal mulai harus sebelum tanggal akhir.')
+}
+
 /**
  * A value filter of one dimension: a value (=), a list (any of them), or { like } (the value contains the text,
  * case-insensitive). null / empty list = no filter.
@@ -181,7 +197,7 @@ export class AnalyticsService {
     const dims = input.dimensions.filter((x) => dimIds.has(x))
     if (dims.length !== input.dimensions.length) throw badRequest('UNKNOWN_DIMENSION', 'Ada dimensi yang tidak dikenal di dataset ini.')
     const measures = input.measures.map((id) => b.measure(id))
-    if (input.filter.dateFrom > input.filter.dateTo) throw badRequest('INVALID_PERIOD', 'Tanggal mulai harus sebelum tanggal akhir.')
+    assertPeriod(input.filter)
     const filters: { dim: string; values?: string[]; like?: string }[] = []
     for (const [dim, values] of Object.entries(input.scope)) if (values.length) filters.push({ dim, values })
     filters.push(...fieldFilters(input.filter.fields))
