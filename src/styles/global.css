@@ -936,7 +936,7 @@ input[type='radio'] {
 }
 /* While Cetak / PDF prepares the page (screen and paper): columns as wide as their content and long column
    titles wrapped between words, so the table's width can be measured to pick the paper and the scale. */
-body.print-table [data-print-table] table { table-layout: auto !important; width: min-content !important; font-size: 8pt; border-collapse: collapse; }
+body.print-table [data-print-table] table { table-layout: auto !important; width: min-content !important; min-width: 0 !important; font-size: 8pt; border-collapse: collapse; }
 body.print-table [data-print-table] col,
 body.print-table [data-print-table] th,
 body.print-table [data-print-table] td { width: auto !important; min-width: 0 !important; max-width: none !important; }
