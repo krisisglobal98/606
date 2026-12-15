@@ -40,7 +40,9 @@ if (!args.has('--skip-checks')) {
   sh('npm test --prefix server')
 }
 console.log('>> build frontend')
-sh('npm run build')
+// A release is what the server runs: its environment label is production, whatever the local .env says (the login
+// page and Settings show it; a release built from a development .env said "development" in production, SIT 15 Dec 2026).
+execSync('npm run build', { cwd: root, stdio: 'inherit', env: { ...process.env, VITE_APP_ENV: process.env.RELEASE_APP_ENV || 'production' } })
 if (!existsSync(join(root, 'dist/web.config'))) fail('dist/web.config tidak ada (seharusnya tersalin dari public/web.config).')
 // One React only: a second copy in another chunk leaves every page blank (db67c9b, 27f2dcf), and HTTP checks pass.
 const reactIn = readdirSync(join(root, 'dist/assets')).filter((f) => f.endsWith('.js') && /Symbol\.for\([`'"]react\.transitional\.element[`'"]\)/.test(readFileSync(join(root, 'dist/assets', f), 'utf8')))

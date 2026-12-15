@@ -10,6 +10,7 @@ import { useAnalysisStore } from '@/stores/analysisStore'
 import { ruleMatches, useGridPrefs } from '@/stores/gridPrefsStore'
 import { toast } from '@/stores/uiStore'
 import type { Field, GridAgg } from '@/types/contracts'
+import { printFit, safeFileName } from './printFit'
 import { csvCell } from '@/utils/csv'
 import { sheetXml, workbook, type XCell } from '@/utils/xlsx'
 import { formatNumber, formatSigned } from '@/utils/format'
@@ -51,6 +52,10 @@ interface Props {
   onChangeFilter?: () => void
   /** Dimensions that can be shown as columns (matrix). */
   columnChoices?: Field[]
+  /** Printed above the table (Cetak / PDF): the report's title and its filter lines (a saved report). */
+  printInfo?: { title: string; lines: string[] }
+  /** Name of the downloaded files without extension (default dod-analisis-tabel). */
+  fileName?: string
 }
 
 /** No row for the period and filters: say so, with the period, and point the user to the filter. */
@@ -79,7 +84,8 @@ export function NoDataForPeriod({ periodLabel, onChangeFilter, height }: { perio
  *   calculations); with no configuration every measure is one plain column.
  * - Rows are virtualised, so only the visible window is in the DOM.
  */
-export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocus, titleInfo, state, onChangeFilter, columnChoices = [] }: Props) {
+export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocus, titleInfo, state, onChangeFilter, columnChoices = [], printInfo, fileName }: Props) {
+  const fileBase = safeFileName(fileName)
   const storeTable = useAnalysisStore((st) => st.table)
   const storeSetTable = useAnalysisStore((st) => st.setTable)
   const storeLayout = useAnalysisStore((st) => st.measureLayout)
@@ -365,7 +371,7 @@ export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocu
       }
       const a = document.createElement('a')
       a.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
-      a.download = 'dod-analisis-tabel.csv'
+      a.download = `${fileBase}.csv`
       a.click()
       URL.revokeObjectURL(a.href)
       toast(tr('File CSV diunduh (baris yang sedang tampil).'), 'success')
@@ -387,7 +393,7 @@ export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocu
     if (total) lines.push([q(tr('Grand Total')), ...hcols.slice(1).map(() => ''), ...cols.map((c) => raw(c, total))].join(','))
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }))
-    a.download = 'dod-analisis-tabel.csv'
+    a.download = `${fileBase}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
     toast(tr('File CSV diunduh (baris yang sedang tampil).'), 'success')
@@ -445,23 +451,37 @@ export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocu
     const bytes = workbook(tr('Tabel Hasil'), sheetXml(grid, { widths, freezeRows, freezeCols }))
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-    a.download = 'dod-analisis-tabel.xlsx'
+    a.download = `${fileBase}.xlsx`
     a.click()
     URL.revokeObjectURL(a.href)
     toast(tr('File Excel diunduh (baris yang sedang tampil, tata letak seperti di layar).'), 'success')
   }
   /** Print / PDF: the browser's print dialog with the table only (print styles hide the rest of the page). */
+  const printRef = useRef<HTMLDivElement>(null)
+  const [printScale, setPrintScale] = useState<{ page: 'A4' | 'A3'; zoom: number } | null>(null)
   const printTable = () => {
     setPrinting(true)
     document.body.classList.add('print-table')
+    // Every column on the page width: scaled down (A3 when A4 would be too small), never cut off.
+    const style = document.createElement('style')
     const done = () => {
       document.body.classList.remove('print-table')
+      style.remove()
       setPrinting(false)
+      setPrintScale(null)
       window.removeEventListener('afterprint', done)
     }
     window.addEventListener('afterprint', done)
-    // After every row is in the page.
-    setTimeout(() => window.print(), 50)
+    // After every row is in the page; measured in the print layout (global.css: columns as wide as their content).
+    setTimeout(() => {
+      const table = printRef.current?.querySelector('table')
+      const fit = printFit(table?.scrollWidth ?? 0)
+      setPrintScale(fit)
+      const sel = 'body.print-table [data-print-table] table'
+      style.textContent = `@media print { @page { size: ${fit.page} landscape; margin: 10mm; } ${sel} { ${fit.zoom < 1 ? `zoom: ${fit.zoom.toFixed(4)};` : 'width: 100% !important;'} } }`
+      document.head.appendChild(style)
+      setTimeout(() => window.print(), 50)
+    }, 50)
   }
 
   /* ---------- body ---------- */
@@ -672,7 +692,14 @@ export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocu
 
   const shown = rows.filter((r) => r.t === 'node').length
   return (
-    <div data-print-table>
+    <div data-print-table ref={printRef}>
+    {printing && (printInfo || (printScale && printScale.zoom < 1)) && (
+      <div className="print-only" data-print-head>
+        {printInfo && <h1>{printInfo.title}</h1>}
+        {printInfo?.lines.filter(Boolean).map((l, i) => <p key={i}>{l}</p>)}
+        {printScale && printScale.zoom < 1 && <p>{tr('Tabel diperkecil menjadi {0}% (kertas {1} lanskap) agar semua {2} kolom muat di halaman.', Math.round(printScale.zoom * 100), printScale.page, hcols.length + cols.length)}</p>}
+      </div>
+    )}
     <Card
       title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>{titleInfo}{tr('Tabel Hasil')}</span>}
       subtitle={hier.status === 'ok' ? tr('{0} baris tampil · {1} dari {2} level hierarki{3}', formatNumber(shown), hcols.length, dims.length, periodLabel ? ` · ${periodLabel}` : '') : undefined}

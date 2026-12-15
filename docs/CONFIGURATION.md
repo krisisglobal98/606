@@ -12,7 +12,7 @@ Semua konfigurasi dibaca dari environment, dimuat dari `.env` di root repository
 | Variabel | Bawaan | Arti |
 |---|---|---|
 | `VITE_APP_NAME` | `Daily Operation Discovery` | Nama aplikasi di judul |
-| `VITE_APP_ENV` | `development` | Label lingkungan |
+| `VITE_APP_ENV` | `development` | Label lingkungan (halaman login dan Settings). Paket rilis (`npm run release`) selalu dibangun dengan `production`, apa pun isi `.env` lokal; `RELEASE_APP_ENV` menggantinya bila perlu |
 | `VITE_API_BASE_URL` | `/api` | Alamat API dari sisi browser |
 
 `vite.config.ts` hanya membaca `DOD_API_HOST` / `DOD_API_PORT` (tujuan proxy `/api` saat dev/preview); keduanya tidak masuk bundle. Port Vite tetap: dev **5180** (lokal saja), preview **8100** (port publik; `run.ps1 preview -LanHost` membukanya ke jaringan) (`strictPort`; ganti dengan `--port` / `run.ps1 -Port`). Port publik server ini: 8088–8188; DOD Minimal memakai 8100 (web) dan 8101 (halaman publish).

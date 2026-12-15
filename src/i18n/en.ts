@@ -1485,4 +1485,5 @@ export const en: Record<string, string> = {
   "Data dibaca langsung dari database DOPIMS setiap kali Tampilkan ditekan. Hasil yang sama disimpan sebentar (sekitar satu menit) agar pembukaan ulang cepat.": "Data is read directly from the DOPIMS database each time Show is pressed. The same result is kept briefly (about one minute) so reopening it is fast.",
   "dari cache, dibaca kurang dari satu menit sebelumnya": "from cache, read less than a minute earlier",
   "dibaca langsung pukul {0} ({1} ms)": "read live at {0} ({1} ms)",
+  "Tabel diperkecil menjadi {0}% (kertas {1} lanskap) agar semua {2} kolom muat di halaman.": "Table scaled to {0}% ({1} landscape) so that all {2} columns fit on the page.",
 }

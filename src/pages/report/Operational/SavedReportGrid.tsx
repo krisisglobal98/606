@@ -17,7 +17,7 @@ import { tr } from '@/i18n'
  * the figures come from the source, and the Analysis page's own state is left alone. The filters are the page's
  * (the saved ones until the user applies others in the filter modal).
  */
-export function SavedReportGrid({ report, dataset, filter, scope, focus, onToggleFocus, onChangeFilter }: { report: SavedReport; dataset: Dataset; filter: Filter; scope: DataScope; focus: boolean; onToggleFocus: () => void; onChangeFilter?: () => void }) {
+export function SavedReportGrid({ report, dataset, filter, scope, focus, onToggleFocus, onChangeFilter, printLines = [] }: { report: SavedReport; dataset: Dataset; filter: Filter; scope: DataScope; focus: boolean; onToggleFocus: () => void; onChangeFilter?: () => void; /** Under the title on paper: category, period, filters (as the report head shows them). */ printLines?: string[] }) {
   const l = report.layout
   const engine = useMemo(() => createEngine(dataset, l.calc as CalcMeasure[]), [dataset, l.calc])
   const fields = useMemo(() => new Map([...dataset.fields, ...engine.extraFields].map((f) => [f.id, f])), [dataset, engine])
@@ -40,7 +40,7 @@ export function SavedReportGrid({ report, dataset, filter, scope, focus, onToggl
   const withPrev = measures.some((m) => state.settings[m]?.display?.includes('growth_yoy') || m === 'dx:growth')
   const hier = useHierarchy(query, withCounts, windows, columnDim, withPrev)
   return query ? (
-    <PivotGrid hier={hier} engine={engine} dims={dims} columnChoices={[...fields.values()].filter((f) => f.kind === 'dimension')} periodLabel={`${formatDate(filter.dateFrom)} – ${formatDate(filter.dateTo)}${hier.reportDate ? tr(' · tanggal laporan {0}', formatDate(hier.reportDate)) : ''}`} focus={focus} onToggleFocus={onToggleFocus} state={state} onChangeFilter={onChangeFilter} />
+    <PivotGrid hier={hier} engine={engine} dims={dims} columnChoices={[...fields.values()].filter((f) => f.kind === 'dimension')} periodLabel={`${formatDate(filter.dateFrom)} – ${formatDate(filter.dateTo)}${hier.reportDate ? tr(' · tanggal laporan {0}', formatDate(hier.reportDate)) : ''}`} focus={focus} onToggleFocus={onToggleFocus} state={state} onChangeFilter={onChangeFilter} printInfo={{ title: report.name, lines: printLines }} fileName={report.name} />
   ) : (
     <Card><EmptyState title={tr('Laporan ini tidak punya measure')} message={tr('Measure yang disimpan sudah tidak ada di dataset.')} /></Card>
   )

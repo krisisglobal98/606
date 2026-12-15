@@ -926,8 +926,23 @@ input[type='radio'] {
   body.print-table [data-print-table] button, body.print-table [data-print-table] select, body.print-table [data-print-table] label { display: none !important; }
   body.print-table [data-print-table] { box-shadow: none !important; border: 0 !important; }
   body.print-table [data-print-table] * { max-height: none !important; overflow: visible !important; position: static !important; }
-  body.print-table table { width: 100% !important; font-size: 8pt; border-collapse: collapse; }
   body.print-table thead { display: table-header-group; }
   body.print-table tr { break-inside: avoid; }
-  body.print-table th, body.print-table td { border: 1px solid #b0bcc8 !important; padding: 2px 4px !important; }
+  body.print-table th, body.print-table td { border: 1px solid #b0bcc8 !important; }
+  /* Report title and filter above the table (saved reports), and the scale note of a wide table. */
+  body.print-table [data-print-head] { display: block !important; margin: 0 0 6px; }
+  body.print-table [data-print-head] h1 { font-size: 13pt; margin: 0 0 2px; }
+  body.print-table [data-print-head] p { font-size: 8.5pt; margin: 0; }
 }
+/* While Cetak / PDF prepares the page (screen and paper): columns as wide as their content and long column
+   titles wrapped between words, so the table's width can be measured to pick the paper and the scale. */
+body.print-table [data-print-table] table { table-layout: auto !important; width: min-content !important; font-size: 8pt; border-collapse: collapse; }
+body.print-table [data-print-table] col,
+body.print-table [data-print-table] th,
+body.print-table [data-print-table] td { width: auto !important; min-width: 0 !important; max-width: none !important; }
+body.print-table [data-print-table] th,
+body.print-table [data-print-table] td { padding: 2px 4px !important; }
+body.print-table [data-print-table] th,
+body.print-table [data-print-table] th * { white-space: normal !important; overflow-wrap: normal !important; text-overflow: clip !important; }
+/* Only on paper (Cetak / PDF). */
+.print-only { display: none; }

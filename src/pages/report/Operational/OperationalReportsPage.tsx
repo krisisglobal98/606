@@ -264,7 +264,11 @@ export default function OperationalReportsPage() {
               // Refused for this user (no access scope, dataset not standard): said as it is, no query sent.
               <Card><ErrorState {...deniedText(dataset.access)} /></Card>
             ) : dataset && active ? (
-              <SavedReportGrid key={current.id} report={current} dataset={dataset} filter={active.filter} scope={active.scope} focus={focus} onToggleFocus={() => setFocus((f) => !f)} onChangeFilter={() => setFilterOpen(true)} />
+              <SavedReportGrid key={current.id} report={current} dataset={dataset} filter={active.filter} scope={active.scope} focus={focus} onToggleFocus={() => setFocus((f) => !f)} onChangeFilter={() => setFilterOpen(true)} printLines={[
+                `${categoryName(current.categoryId)} · ${current.datasetName ?? tr("Dataset dihapus")}`,
+                `${tr("Periode")} ${formatDate(active.filter.dateFrom)} – ${formatDate(active.filter.dateTo)} · ${tr("tanggal laporan {0}", active.filter.reportDate ? formatDate(active.filter.reportDate) : tr("otomatis"))}${changed ? ` · ${tr("diubah dari filter laporan")}` : ""}`,
+                ...(params.length ? [`${tr("Parameter:")} ${params.join(" · ")}`] : []),
+              ]} />
             ) : (
               <Card><EmptyState title={tr('Dataset laporan ini tidak tersedia')} message={tr('Dataset yang dipakai laporan ini sudah dihapus atau diarsipkan, jadi tabelnya tidak dapat ditampilkan.')} /></Card>
             )}
