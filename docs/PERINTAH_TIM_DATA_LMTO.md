@@ -31,7 +31,7 @@ sehingga angka LMTO selalu sama dengan laporan lain dan ikut berubah begitu tabe
 | `jobcode`, `jobcode_name` | kode dan nama aktivitas |
 | `jobcode_detail` | `jobcode` + `.` + nomor sheet BRD, mis. `1010002.5` (seperti `1022001.2` di Panen) |
 | `uraian` | kelompok biaya: Supervisi, Tenaga Kerja, Premi, Kontrak, Bahan, Alat, Transport, Rental, Lain-lain |
-| `detil` | item: nama bahan/alat/kendaraan/jenis premi; kosong bila kelompok itu hanya satu baris |
+| `detil` | item: nama bahan/alat/kendaraan/jenis premi; bila kelompok itu hanya satu baris, diisi nama kelompoknya (Supervisi, Kontrak, Rental) agar level Satuan di DOD bisa dibuka |
 | `satuan` | HK, HA, LTR, KG, PCS, KM, HM, UNIT; kosong bila sumber tidak punya kuantitas |
 | `qty`, `rupiah` | kuantitas dan nilai Rp |
 
@@ -39,18 +39,18 @@ Pemetaan per sheet:
 
 | Sheet / tabel | `jobcode_detail` | `uraian` | `detil` | `satuan` · `qty` | `rupiah` |
 |---|---|---|---|---|---|
-| 101002.1 `tbl_101002_1` | .1 | Supervisi | – | HK · total_hk | total_rp |
+| 101002.1 `tbl_101002_1` | .1 | Supervisi | Supervisi | HK · total_hk | total_rp |
 | 101002.2 `tbl_101002_2` | .2 | Tenaga Kerja | TK Single / TK FC Suami / TK FC Gerdang | HK · *_hk | *_rp |
 | 101002.304 | .304 | Premi | Premi Mandor Pemeliharaan | – | total_premi_mandor_pemel_rp |
 | 101002.307 | .307 | Premi | 7 jenis premi (kehadiran, progresif, lainnya TK; kehadiran, bantuan BBM, lainnya mandor; lainnya) | – | kolom *_rp masing-masing |
 | 101002.309 | .309 | Premi | Premi Supir/Operator DT, MB, BS, TR, TRB, CANYCOM; Premi Lainnya | – | kolom *_rp masing-masing |
 | 101002.311 | .311 | Premi | LB-1, LB-2, Hari Minggu/Libur, Hari Raya | HA · tus + geng (LB), hari_*_ha | lb_1_rp, lb_2_rp, minggu_libur_rp, hari_raya_rp |
 | 101002.314 | .314 | Premi | Premi Progresif | – | total_rp |
-| 101002.4 | .4 | Kontrak | – | HA · hasil_ha | kontrak_rp |
+| 101002.4 | .4 | Kontrak | Kontrak | HA · hasil_ha | kontrak_rp |
 | 101002.5 | .5 | Bahan | 6 bahan baku + Lainnya 1–6 (nama dari `lainnya_n_nama`) | LTR/KG · kolom bahan | kolom *_rp |
 | 101002.6 | .6 | Alat | 10 alat + Lainnya 1–6 (nama dari `lainnya_n_nama`) | PCS | kolom *_rp |
 | 101002.7 | .7 | Transport | DT, MB, BS (KM); TR, TRB, CANYCOM (HM) | KM/HM | *_rp |
-| 101002.8 | .8 | Rental | – | UNIT · rental_unit | total_rental_rp |
+| 101002.8 | .8 | Rental | Rental | UNIT · rental_unit | total_rental_rp |
 | 101002.9 | .9 | Lain-lain | Lainnya 1–3 | – · lainnya_qty_n | lainnya_n_rp |
 
 Aturan:

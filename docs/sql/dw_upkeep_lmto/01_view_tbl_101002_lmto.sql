@@ -24,7 +24,7 @@ SELECT t.tanggal, t.grup, t.region, t.gmk, t.perusahaan, t.business_unit, t.ray,
        t.jobcode || '.' || v.suf AS jobcode_detail, v.uraian, v.detil, v.satuan, v.qty, v.rupiah
 FROM upkeep.tbl_101002_1 t
 CROSS JOIN LATERAL (VALUES
-  ('1', 'Supervisi', NULL::text, 'HK', t.total_hk::numeric, t.total_rp::numeric)
+  ('1', 'Supervisi', 'Supervisi'::text, 'HK', t.total_hk::numeric, t.total_rp::numeric)
 ) AS v (suf, uraian, detil, satuan, qty, rupiah)
 WHERE COALESCE(v.qty, 0) <> 0 OR COALESCE(v.rupiah, 0) <> 0
 UNION ALL
@@ -104,7 +104,7 @@ SELECT t.tanggal, t.grup, t.region, t.gmk, t.perusahaan, t.business_unit, t.ray,
        t.jobcode || '.' || v.suf AS jobcode_detail, v.uraian, v.detil, v.satuan, v.qty, v.rupiah
 FROM upkeep.tbl_101002_4 t
 CROSS JOIN LATERAL (VALUES
-  ('4', 'Kontrak', NULL::text, 'HA', t.hasil_ha::numeric, t.kontrak_rp::numeric)
+  ('4', 'Kontrak', 'Kontrak'::text, 'HA', t.hasil_ha::numeric, t.kontrak_rp::numeric)
 ) AS v (suf, uraian, detil, satuan, qty, rupiah)
 WHERE COALESCE(v.qty, 0) <> 0 OR COALESCE(v.rupiah, 0) <> 0
 UNION ALL
@@ -171,7 +171,7 @@ SELECT t.tanggal, t.grup, t.region, t.gmk, t.perusahaan, t.business_unit, t.ray,
        t.jobcode || '.' || v.suf AS jobcode_detail, v.uraian, v.detil, v.satuan, v.qty, v.rupiah
 FROM upkeep.tbl_101002_8 t
 CROSS JOIN LATERAL (VALUES
-  ('8', 'Rental', NULL::text, 'UNIT', t.rental_unit::numeric, t.total_rental_rp::numeric)
+  ('8', 'Rental', 'Rental'::text, 'UNIT', t.rental_unit::numeric, t.total_rental_rp::numeric)
 ) AS v (suf, uraian, detil, satuan, qty, rupiah)
 WHERE COALESCE(v.qty, 0) <> 0 OR COALESCE(v.rupiah, 0) <> 0
 UNION ALL
