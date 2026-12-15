@@ -59,8 +59,8 @@ export interface BuiltQuery {
   sources: SemanticSource[]
 }
 
-/** Measures read from a column (sum, snapshot, distinct); ratio and prorate are computed from them. */
-type BaseMeasure = Exclude<SemanticMeasure, { type: 'ratio' | 'prorate' }>
+/** Measures read from a column (sum, snapshot, distinct); ratio, prorate and single are computed from them. */
+type BaseMeasure = Exclude<SemanticMeasure, { type: 'ratio' | 'prorate' | 'single' }>
 
 export const dimCol = (i: number) => `d${i}`
 const mcol = (id: string, w: string) => `m_${id}__${w}`
@@ -106,6 +106,7 @@ export class SqlBuilder {
       const m = this.measure(id)
       if (m.type === 'ratio') out.add(m.numerator).add(m.denominator)
       else if (m.type === 'prorate') out.add(m.budget).add(m.workdays)
+      else if (m.type === 'single') m.parts.forEach((x) => out.add(x))
       else out.add(m.id)
     }
     return [...out]
@@ -159,7 +160,7 @@ export class SqlBuilder {
   build(r: AggregateRequest): BuiltQuery {
     const D = this.dialect
     const p = D.params()
-    const base = r.measures.map((id) => this.measure(id)).filter((m): m is BaseMeasure => m.type !== 'ratio' && m.type !== 'prorate')
+    const base = r.measures.map((id) => this.measure(id)).filter((m): m is BaseMeasure => m.type !== 'ratio' && m.type !== 'prorate' && m.type !== 'single')
     const aliases = [...new Set(base.map((m) => m.source))]
     if (!aliases.length) aliases.push(this.source(this.model.sources[0]!.alias).alias)
     const sources = aliases.map((a) => this.source(a))

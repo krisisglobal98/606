@@ -140,6 +140,17 @@ export interface ColumnMeta {
 
 const pct = (a: number | null, b: number | null) => (a == null || b == null || b === 0 ? null : ((a - b) / Math.abs(b)) * 100)
 const div = (a: number | null, b: number | null, scale = 1) => (b ? ((a ?? 0) / b) * scale : null)
+/**
+ * One unit only: the value of the only part (one SUM per unit) with a value; a row whose parts are all empty or zero but
+ * one gives that one (0 included). Two or more units with a value give null, so different units are never added up.
+ * Same rule as the API (analyticsService.singleUnit).
+ */
+export function singleUnit(parts: (number | null)[]): number | null {
+  const set = parts.filter((v): v is number => v != null)
+  const nonZero = set.filter((v) => v !== 0)
+  if (nonZero.length === 1) return nonZero[0]!
+  return nonZero.length === 0 && set.length === 1 ? set[0]! : null
+}
 const get = (agg: GridAgg | null, w: Window, id: string) => (agg ? (agg[w]?.[id] ?? null) : null)
 /** Row count of a base measure's source, returned by the grid endpoint under this key. */
 export const countKey = (id: string) => `#count:${id}`
@@ -310,10 +321,14 @@ export function createEngine(dataset: Dataset, calcMeasures: CalcMeasure[]): Eng
       label: f.label,
       unit,
       decimals: f.decimals ?? 1,
-      category: c.kind === 'ratio' || c.kind === 'prorate' ? 'derived' : 'raw',
+      category: c.kind === 'ratio' || c.kind === 'prorate' || c.kind === 'single' ? 'derived' : 'raw',
       description: f.description,
       needs: c.kind === 'prorate' ? [c.budget, c.workdays] : [f.id],
-      value: c.kind === 'ratio' ? (agg, w) => div(get(agg, w, c.num), get(agg, w, c.den), c.scale) : c.kind === 'prorate' ? prorate : (agg, w) => get(agg, w, f.id),
+      value:
+        c.kind === 'ratio' ? (agg, w) => div(get(agg, w, c.num), get(agg, w, c.den), c.scale)
+        : c.kind === 'prorate' ? prorate
+        : c.kind === 'single' ? (agg, w) => singleUnit(c.parts.map((p) => get(agg, w, p)))
+        : (agg, w) => get(agg, w, f.id),
       percentLike: unit === '%',
       additive: c.kind === 'base',
       needsMonth: c.kind === 'prorate',

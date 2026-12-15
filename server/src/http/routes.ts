@@ -165,6 +165,7 @@ export function registerRoutes(app: FastifyInstance, k: Container) {
         calc:
           m.type === 'ratio' ? { kind: 'ratio' as const, num: m.numerator, den: m.denominator, scale: m.scale }
           : m.type === 'prorate' ? { kind: 'prorate' as const, budget: m.budget, workdays: m.workdays }
+          : m.type === 'single' ? { kind: 'single' as const, parts: m.parts }
           : m.type === 'distinct' ? { kind: 'distinct' as const }
           : { kind: 'base' as const },
       }

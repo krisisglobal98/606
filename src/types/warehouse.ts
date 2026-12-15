@@ -121,6 +121,8 @@ export type SemanticMeasure =
   | (MeasureBase & { type: 'ratio'; numerator: string; denominator: string; scale: number })
   /** Budget pro rata to the report date (budget and workdays are SUM measures). */
   | (MeasureBase & { type: 'prorate'; budget: string; workdays: string })
+  /** One unit only (parts = SUM measures, one per unit): empty where a row mixes units. */
+  | (MeasureBase & { type: 'single'; parts: string[] })
 
 export interface SemanticModel {
   version: 1

@@ -56,6 +56,8 @@ export const MeasureCalcSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('distinct') }),
   /** Budget pro rata to the report date: budget of the month × working days up to it ÷ working days of the month. */
   z.object({ kind: z.literal('prorate'), budget: z.string(), workdays: z.string() }),
+  /** One unit only: the value of the only part (one SUM per unit) a row has; empty when the row mixes units. */
+  z.object({ kind: z.literal('single'), parts: z.array(z.string()) }),
 ])
 
 export const FieldSchema = z.object({

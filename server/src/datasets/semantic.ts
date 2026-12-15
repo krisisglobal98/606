@@ -61,6 +61,12 @@ export const MeasureSchema = z.discriminatedUnion('type', [
    * of the work calendar (dim_kalender_kerja). Computed per window from the same grid statement.
    */
   z.object({ ...MeasureBase, type: z.literal('prorate'), budget: Id, workdays: Id }),
+  /**
+   * One unit only (e.g. Qty of an LMTO report whose rows are HK, Ltr, Kg, Pcs…): parts are SUM measures, one per unit
+   * (each with a condition on the unit dimension). A row shows the value of the only part it has; a row that mixes
+   * units shows nothing, so quantities of different units are never added up, at any level of the hierarchy.
+   */
+  z.object({ ...MeasureBase, type: z.literal('single'), parts: z.array(Id).min(2).max(20) }),
 ])
 
 export const SemanticModelSchema = z.object({
@@ -251,11 +257,18 @@ export function validateModel(m: SemanticModel, tables: TableMetadata[]): string
   }
   for (const me of m.measures) {
     dup(me.id)
-    if (me.type === 'ratio' || me.type === 'prorate') {
+    if (me.type === 'single') {
+      for (const ref of me.parts) {
+        const r = m.measures.find((x) => x.id === ref)
+        if (!r) out.push(`Measure ${me.label}: "${ref}" tidak ditemukan.`)
+        else if (r.type !== 'sum') out.push(`Measure ${me.label}: setiap bagian harus measure SUM (satu per satuan).`)
+      }
+      if (new Set(me.parts).size !== me.parts.length) out.push(`Measure ${me.label}: bagian yang sama dipilih lebih dari sekali.`)
+    } else if (me.type === 'ratio' || me.type === 'prorate') {
       for (const ref of me.type === 'ratio' ? [me.numerator, me.denominator] : [me.budget, me.workdays]) {
         const r = m.measures.find((x) => x.id === ref)
         if (!r) out.push(`Measure ${me.label}: "${ref}" tidak ditemukan.`)
-        else if (r.type === 'ratio' || r.type === 'prorate') out.push(`Measure ${me.label}: harus dibentuk dari measure dasar, bukan rasio atau prorata lain.`)
+        else if (r.type === 'ratio' || r.type === 'prorate' || r.type === 'single') out.push(`Measure ${me.label}: harus dibentuk dari measure dasar, bukan rasio, prorata, atau satu satuan.`)
         else if (me.type === 'prorate' && r.type !== 'sum') out.push(`Measure ${me.label}: anggaran dan hari kerja harus measure SUM.`)
       }
     } else {

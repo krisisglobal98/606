@@ -31,6 +31,7 @@ export function localProblems(m: SemanticModel): string[] {
     if ((x.type === 'sum' || x.type === 'snapshot' || x.type === 'distinct') && !x.column) out.push(tr('Measure {0}: kolom belum dipilih.', x.label))
     if ((x.type === 'sum' || x.type === 'snapshot' || x.type === 'distinct') && x.where && (!x.where.dim || !x.where.values.length)) out.push(tr('Measure {0}: syarat belum lengkap (pilih dimensi dan isi nilainya).', x.label))
     if (x.type === 'prorate' && (!m.measures.some((y) => y.id === x.budget && y.type === 'sum') || !m.measures.some((y) => y.id === x.workdays && y.type === 'sum'))) out.push(tr('Anggaran prorata {0}: anggaran dan hari kerja harus measure SUM.', x.label))
+    if (x.type === 'single' && (x.parts.length < 2 || x.parts.some((p) => !m.measures.some((y) => y.id === p && y.type === 'sum')))) out.push(tr('Satu satuan {0}: pilih minimal dua measure SUM (satu per satuan).', x.label))
     if (x.type === 'snapshot' && !m.entity.length) out.push(tr('Measure {0} (snapshot) memerlukan kunci entitas.', x.label))
   }
   if (!m.measures.some((x) => x.id === m.kpi.actual)) out.push(tr('Pilih measure KPI aktual.'))
@@ -47,7 +48,7 @@ export function MappingEditor({ model, tables, onChange, readOnly }: { model: Se
   const cols = (alias: string) => tables.find((t) => t.name === m.sources.find((x) => x.alias === alias)?.table)?.columns ?? []
   const set = (p: Partial<SemanticModel>) => onChange({ ...m, ...p })
   const dims = [...TIME_DIMS, ...m.dimensions.map((d) => ({ id: d.id, label: d.label }))]
-  const baseMeasures = m.measures.filter((x) => x.type !== 'ratio' && x.type !== 'prorate')
+  const baseMeasures = m.measures.filter((x) => x.type !== 'ratio' && x.type !== 'prorate' && x.type !== 'single')
   // Parts of a ratio or a pro-rata budget: SUM / snapshot measures (a distinct count is not divisible that way).
   const sums = baseMeasures.filter((x) => x.type !== 'distinct')
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
@@ -160,14 +161,24 @@ export function MappingEditor({ model, tables, onChange, readOnly }: { model: Se
                     const column = 'column' in x ? x.column : ''
                     if (t === 'ratio') setMeasure(i, { ...head, type: 'ratio', numerator: sums[0]?.id ?? '', denominator: sums[1]?.id ?? sums[0]?.id ?? '', scale: 1 })
                     else if (t === 'prorate') setMeasure(i, { ...head, type: 'prorate', budget: sums[0]?.id ?? '', workdays: sums[1]?.id ?? sums[0]?.id ?? '' })
+                    else if (t === 'single') setMeasure(i, { ...head, type: 'single', parts: [] })
                     else if (t === 'snapshot') setMeasure(i, { ...head, type: 'snapshot', source: src, column })
                     else setMeasure(i, { ...head, type: t, source: src, column })
                   }} aria-label={tr('Jenis {0}', x.label)}>
-                    <option value="sum">{tr('SUM')}</option><option value="snapshot">{tr('Snapshot')}</option><option value="distinct">{tr('Hitung unik')}</option><option value="ratio">{tr('Rasio')}</option><option value="prorate">{tr('Anggaran prorata')}</option>
+                    <option value="sum">{tr('SUM')}</option><option value="snapshot">{tr('Snapshot')}</option><option value="distinct">{tr('Hitung unik')}</option><option value="ratio">{tr('Rasio')}</option><option value="prorate">{tr('Anggaran prorata')}</option><option value="single">{tr('Satu satuan')}</option>
                   </select>
                 </td>
                 <td>
-                  {x.type === 'prorate' ? (
+                  {x.type === 'single' ? (
+                    <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} title={tr('Nilai bagian yang terisi; kosong bila satu baris berisi lebih dari satu satuan.')}>
+                      {sums.filter((b) => b.type === 'sum').map((b) => (
+                        <label key={b.id} style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                          <input type="checkbox" checked={x.parts.includes(b.id)} onChange={() => setMeasure(i, { ...x, parts: toggle(x.parts, b.id) })} disabled={dis} />
+                          {b.label}
+                        </label>
+                      ))}
+                    </span>
+                  ) : x.type === 'prorate' ? (
                     <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                       <select className="select select--sm" value={x.budget} onChange={(e) => setMeasure(i, { ...x, budget: e.target.value })} aria-label={tr('Anggaran sebulan')}>{sums.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}</select>
                       {tr('× hari kerja s.d. tanggal laporan ÷ sebulan, dari')}

@@ -30,6 +30,17 @@ const ISO = z
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
   }, 'tanggal tidak valid')
 
+/**
+ * Value of a "single" (one unit only) measure from its parts: the only part with a value. Parts that are all empty or
+ * zero but one give that one (its unit, 0 included); two or more units with a value give null: they never add up.
+ */
+export function singleUnit(parts: (number | null)[]): number | null {
+  const set = parts.filter((v): v is number => v != null)
+  const nonZero = set.filter((v) => v !== 0)
+  if (nonZero.length === 1) return nonZero[0]!
+  return nonZero.length === 0 && set.length === 1 ? set[0]! : null
+}
+
 /** Years a period may use. Outside them the source refuses the date (year 0001, a window past 9999) with a database
  * error, so the request is refused here with a plain message instead. */
 export const PERIOD_MIN_YEAR = 1900
@@ -229,6 +240,7 @@ export class AnalyticsService {
       const me = b.measure(id)
       // Prorata in the summary (one period): the budget of the period as it is (pro rata needs the report-date windows).
       if (me.type === 'prorate') return num(row[q.col(me.budget, w)])
+      if (me.type === 'single') return singleUnit(me.parts.map((x) => num(row[q.col(x, w)])))
       if (me.type !== 'ratio') return num(row[q.col(id, w)])
       const nu = num(row[q.col(me.numerator, w)])
       const de = num(row[q.col(me.denominator, w)])
