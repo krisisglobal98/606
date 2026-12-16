@@ -38,6 +38,9 @@ export function useHierarchy(query: AnalyticsQuery | null, withCounts = false, w
   const dimsKey = JSON.stringify(query ? [query.datasetId, query.dimensions] : null)
   const [tops, setTops] = useState<Record<string, { status: 'ok' | 'error'; res?: GridResponse; error?: string }>>({})
   const [branches, setBranches] = useState<Record<string, Branch>>({})
+  // Expand All stopped by the row limit: kept for this query and this expansion only, so the note stays on screen
+  // until the user opens/closes rows or changes the filter (the toast alone disappears after a few seconds).
+  const [limit, setLimit] = useState<{ at: string; rows: number } | null>(null)
   const [exp, setExp] = useState<{ dims: string; keys: Set<string> }>({ dims: dimsKey, keys: new Set() })
   const [nonce, setNonce] = useState(0)
   const expanded = useMemo(() => (exp.dims === dimsKey ? exp.keys : new Set<string>()), [exp, dimsKey])
@@ -121,10 +124,12 @@ export function useHierarchy(query: AnalyticsQuery | null, withCounts = false, w
     if (!query) return
     const parents = visibleNodes.filter((n) => n.level === maxLevel && n.hasChildren)
     if (!parents.length) return
+    const at = JSON.stringify([qkey, [...expanded]])
     try {
       const res = await analyticsService.grid({ query, depth: maxLevel + 1, path: null, withTotal: false, withCounts, ...win }, ctl.current?.signal)
       if (res.truncated) {
         toast(tr('Level berikutnya berisi lebih dari {0} baris. Buka per cabang atau persempit filter.', res.rows.length.toLocaleString(LOCALE)), 'error')
+        setLimit({ at, rows: res.rows.length })
         return
       }
       const byParent = new Map<string, HNode[]>()
@@ -160,6 +165,8 @@ export function useHierarchy(query: AnalyticsQuery | null, withCounts = false, w
     columns: top?.res?.columns ?? null,
     sourceRows: top?.res?.sourceRows ?? null,
     truncated: top?.res?.truncated ?? false,
+    /** Expand All hit the row limit for the current query and expansion: rows of the next level, else null. */
+    levelLimit: limit && limit.at === JSON.stringify([qkey, [...expanded]]) ? limit.rows : null,
     expanded,
     branch,
     toggle,

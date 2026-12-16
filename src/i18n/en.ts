@@ -596,6 +596,7 @@ export const en: Record<string, string> = {
   "Lepas kolom beku": "Unfreeze columns",
   "Level akses": "Access level",
   "Level berikutnya berisi lebih dari {0} baris. Buka per cabang atau persempit filter.": "The next level has more than {0} rows. Open per branch or narrow the filter.",
+  "Buka Semua berhenti di level ini: level berikutnya berisi lebih dari {0} baris. Buka per cabang atau persempit filter.": "Expand All stopped at this level: the next level has more than {0} rows. Open per branch or narrow the filter.",
   "Level hierarki tidak valid.": "Invalid hierarchy level.",
   "Level teratas dibatasi 5.000 baris. Persempit filter untuk melihat sisanya.": "The top level is limited to 5,000 rows. Narrow the filter to see the rest.",
   "Login lokal": "Local login",

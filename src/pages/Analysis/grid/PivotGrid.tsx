@@ -686,6 +686,7 @@ export function PivotGrid({ hier, engine, dims, periodLabel, focus, onToggleFocu
           </table>
         </div>
         {hier.truncated && <p className="t-meta" style={{ marginTop: 8 }}>{tr('Level teratas dibatasi 5.000 baris. Persempit filter untuk melihat sisanya.')}</p>}
+        {hier.levelLimit != null && <p className="t-meta" role="status" style={{ marginTop: 8 }}>{tr('Buka Semua berhenti di level ini: level berikutnya berisi lebih dari {0} baris. Buka per cabang atau persempit filter.', formatNumber(hier.levelLimit))}</p>}
       </>
     )
   }
